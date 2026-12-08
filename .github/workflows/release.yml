@@ -59,7 +59,7 @@ jobs:
           - macOS says it "could not verify" SiteVet. Click Done, then open System Settings, Privacy & Security, scroll down and click "Open Anyway". Or run `xattr -dr com.apple.quarantine /Applications/SiteVet.app` once.
           - Windows SmartScreen says it protected your PC. Click "More info", then "Run anyway".
           NOTES
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: ${{ matrix.artifact }}
           body_path: release-notes.md
