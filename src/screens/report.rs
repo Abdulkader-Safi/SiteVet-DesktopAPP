@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use sitevet::{
-    AuditReport, Finding, FindingRef, Metric, MetricBody, MetricCell, PageResult, Status,
-    ValueStatus,
+    AuditReport, Finding, FindingRef, Metric, MetricBody, MetricCell, PageResult, SiteFinding,
+    Status, ValueStatus,
 };
 
 use crate::app::{AppView, DetailTab, PageSort, Tab};
@@ -190,41 +190,46 @@ impl AppView {
         }
 
         // Pages, filtered by category and search.
-        let in_cat = |f: &Finding| self.category.as_deref().is_none_or(|c| f.category == c);
-        let mut pages: Vec<&PageResult> = report
-            .pages
-            .iter()
-            .filter(|pg| {
-                self.category.is_none()
-                    || pg
-                        .findings
-                        .iter()
-                        .any(|f| in_cat(f) && matches!(f.status, Status::Fail | Status::Warn))
-            })
-            .filter(|pg| page_query.is_empty() || pg.url.to_lowercase().contains(&page_query))
-            .collect();
-        match self.page_sort {
-            PageSort::Lowest => {
-                pages.sort_by(|a, b| a.score.cmp(&b.score).then_with(|| a.url.cmp(&b.url)))
-            }
-            PageSort::Path => pages.sort_by_key(|a| data::path_of(&a.url)),
+        let mut pages = data::pages_worst_first(report, self.category.as_deref());
+        pages
+            .retain(|(pg, _)| page_query.is_empty() || pg.url.to_lowercase().contains(&page_query));
+        if self.page_sort == PageSort::Path {
+            pages.sort_by_key(|(pg, _)| data::path_of(&pg.url));
         }
-        let selected = self
+        // The category's site-wide findings get the first row. A page search hides it.
+        let site_findings = match &self.category {
+            Some(c) if page_query.is_empty() => data::site_findings_in(report, c),
+            _ => Vec::new(),
+        };
+        let picked = self
             .page
             .as_deref()
-            .and_then(|u| pages.iter().find(|pg| pg.url == u))
-            .or(pages.first())
-            .copied();
+            .and_then(|u| pages.iter().find(|(pg, _)| pg.url == u));
+        let site_active = picked.is_none() && !site_findings.is_empty();
+        let selected = picked.or(pages.first()).map(|(pg, _)| *pg);
+        let site_row = (!site_findings.is_empty()).then(|| {
+            list_row(
+                "Site-wide".into(),
+                data::issues_label(&data::site_finding_issues(&site_findings)),
+                div(),
+                &p,
+            )
+            .id("site-row")
+            .when(site_active, |d| d.bg(p.bg_raised).child(ui::edge(&p)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.page = None;
+                cx.notify();
+            }))
+        });
         let page_rows: Vec<AnyElement> = pages
             .iter()
             .enumerate()
-            .map(|(i, pg)| {
-                let issues = data::page_issues(pg);
+            .map(|(i, (pg, issues))| {
                 let url = pg.url.clone();
-                let active = selected.is_some_and(|s| s.url == pg.url);
+                let active = !site_active && selected.is_some_and(|s| s.url == pg.url);
                 list_row(
                     data::path_of(&pg.url),
-                    data::issues_label(&issues),
+                    data::issues_label(issues),
                     ui::score_chip(pg.score, &p),
                     &p,
                 )
@@ -291,7 +296,7 @@ impl AppView {
                     .gap(px(8.))
                     .px(px(16.))
                     .py(px(12.))
-                    .child(ui::label(format!("{} PAGES", pages.len()), &p))
+                    .child(ui::label(data::pages_label(pages.len()), &p))
                     .child(ui::spacer())
                     .child(
                         ui::chip("sort-score", "Lowest score", sort == PageSort::Lowest, &p)
@@ -327,8 +332,27 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .children(site_row)
                     .children(page_rows),
             );
+
+        let detail = if site_active {
+            div().flex().flex_col().flex_1().min_w_0().h_full().child(
+                div()
+                    .id("site-detail")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(12.))
+                    .px(px(24.))
+                    .py(px(20.))
+                    .overflow_y_scroll()
+                    .children(site_findings.iter().map(|f| site_card(f, &p))),
+            )
+        } else {
+            self.page_detail(selected, cx)
+        };
 
         div()
             .flex()
@@ -342,7 +366,7 @@ impl AppView {
                     .min_h_0()
                     .child(categories)
                     .child(page_pane)
-                    .child(self.page_detail(selected, cx)),
+                    .child(detail),
             )
     }
 
@@ -361,11 +385,12 @@ impl AppView {
             return pane.child(div().body().text_color(p.muted).child("No pages match."));
         };
         let in_cat = |cat: &str| self.category.as_deref().is_none_or(|c| c == cat);
-        let issues: Vec<&Finding> = page
+        let mut issues: Vec<&Finding> = page
             .findings
             .iter()
             .filter(|f| f.status != Status::Pass && in_cat(&f.category))
             .collect();
+        issues.sort_by_key(|f| data::status_rank(f.status));
         let passed: Vec<&Finding> = page
             .findings
             .iter()
@@ -537,26 +562,8 @@ impl AppView {
     fn render_site_wide(&self, report: &AuditReport, cx: &App) -> Div {
         let p = cx.pal();
         let mut findings: Vec<_> = report.site.findings.iter().collect();
-        findings.sort_by_key(|f| match f.finding.status {
-            Status::Fail => 0,
-            Status::Warn => 1,
-            Status::Pass => 3,
-            _ => 2,
-        });
-        let cards = findings.into_iter().map(|sf| {
-            let urls = sf.urls.iter().take(8).map(|u| {
-                div()
-                    .mono_small()
-                    .text_color(p.muted)
-                    .child(data::path_of(u))
-            });
-            let more = sf.urls.len().saturating_sub(8);
-            finding_card(&sf.finding, &p)
-                .children(urls)
-                .when(more > 0, |d| {
-                    d.child(ui::micro(format!("AND {more} MORE"), p.muted))
-                })
-        });
+        findings.sort_by_key(|f| data::status_rank(f.finding.status));
+        let cards = findings.into_iter().map(|sf| site_card(sf, &p));
         div()
             .flex()
             .flex_col()
@@ -736,6 +743,22 @@ fn category_row(
                 .text_color(p.text)
                 .child(score.to_string()),
         )
+}
+
+/// A site-wide finding, with the pages it touches.
+fn site_card(sf: &SiteFinding, p: &Palette) -> Div {
+    let urls = sf.urls.iter().take(8).map(|u| {
+        div()
+            .mono_small()
+            .text_color(p.muted)
+            .child(data::path_of(u))
+    });
+    let more = sf.urls.len().saturating_sub(8);
+    finding_card(&sf.finding, p)
+        .children(urls)
+        .when(more > 0, |d| {
+            d.child(ui::micro(format!("AND {more} MORE"), p.muted))
+        })
 }
 
 /// Status badge, title, rule ID, message, evidence in a sunken mono block, and the fix.
@@ -920,10 +943,7 @@ pub fn change_list(
                         .child(rule.to_string()),
                 )
                 .child(ui::spacer())
-                .child(ui::micro(
-                    format!("{n} {}", if n == 1 { "PAGE" } else { "PAGES" }),
-                    p.muted,
-                ))
+                .child(ui::micro(data::pages_label(n), p.muted))
         });
     div()
         .flex()

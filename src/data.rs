@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sitevet::{AuditReport, History, Options, PageResult, RunSummary, Status};
+use sitevet::{
+    AuditReport, Finding, History, Options, PageResult, RunSummary, SiteFinding, Status,
+};
 
 /// One audited site in the left pane: its runs (oldest first) and the latest report.
 #[derive(Clone)]
@@ -50,18 +52,69 @@ pub struct Issues {
     pub fail: usize,
 }
 
-pub fn page_issues(page: &PageResult) -> Issues {
-    let issues = page
+/// Counts for one page, in one category or (with `None`) in all of them.
+pub fn page_issues(page: &PageResult, category: Option<&str>) -> Issues {
+    count_issues(page.findings.iter(), category)
+}
+
+fn count_issues<'a>(findings: impl Iterator<Item = &'a Finding>, category: Option<&str>) -> Issues {
+    let mut n = Issues { issues: 0, fail: 0 };
+    for f in findings.filter(|f| category.is_none_or(|c| f.category == c)) {
+        n.issues += usize::from(matches!(f.status, Status::Fail | Status::Warn));
+        n.fail += usize::from(f.status == Status::Fail);
+    }
+    n
+}
+
+/// The pages to list for a category, worst first: pages that fail in it, then pages that only
+/// warn, each by score. With no category, every page by score.
+pub fn pages_worst_first<'a>(
+    report: &'a AuditReport,
+    category: Option<&str>,
+) -> Vec<(&'a PageResult, Issues)> {
+    let mut pages: Vec<_> = report
+        .pages
+        .iter()
+        .map(|p| (p, page_issues(p, category)))
+        .filter(|(_, i)| category.is_none() || i.issues > 0)
+        .collect();
+    pages.sort_by(|(a, ai), (b, bi)| {
+        let passes = |i: &Issues| category.is_some() && i.fail == 0;
+        (passes(ai), a.score, &a.url).cmp(&(passes(bi), b.score, &b.url))
+    });
+    pages
+}
+
+/// Failing and warning site-wide findings of a category. The category's own counts include
+/// them, but no page does.
+pub fn site_findings_in<'a>(report: &'a AuditReport, category: &str) -> Vec<&'a SiteFinding> {
+    let mut found: Vec<_> = report
+        .site
         .findings
         .iter()
-        .filter(|f| matches!(f.status, Status::Fail | Status::Warn))
-        .count();
-    let fail = page
-        .findings
-        .iter()
-        .filter(|f| f.status == Status::Fail)
-        .count();
-    Issues { issues, fail }
+        .filter(|f| f.finding.category == category)
+        .filter(|f| matches!(f.finding.status, Status::Fail | Status::Warn))
+        .collect();
+    found.sort_by_key(|f| status_rank(f.finding.status));
+    found
+}
+
+pub fn site_finding_issues(findings: &[&SiteFinding]) -> Issues {
+    count_issues(findings.iter().map(|f| &f.finding), None)
+}
+
+/// Sort order for findings: fail, warn, info, pass.
+pub fn status_rank(status: Status) -> u8 {
+    match status {
+        Status::Fail => 0,
+        Status::Warn => 1,
+        Status::Pass => 3,
+        _ => 2,
+    }
+}
+
+pub fn pages_label(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "PAGE" } else { "PAGES" })
 }
 
 /// For a whole site, issues are distinct failing or warning rules and fail counts every
@@ -467,12 +520,56 @@ mod tests {
                 ("https://a.com/b", &[("a/x", "fail")]),
             ],
         );
-        let page = page_issues(&r.pages[0]);
+        let page = page_issues(&r.pages[0], None);
         assert_eq!((page.issues, page.fail), (2, 1));
         assert_eq!(issues_label(&page), "2 ISSUES · 1 FAIL");
         let site = site_issues(&r);
         assert_eq!((site.issues, site.fail), (2, 2));
         assert_eq!(issues_label(&Issues { issues: 1, fail: 0 }), "1 ISSUE");
+    }
+
+    #[test]
+    fn a_category_lists_everything_it_counts() {
+        let mut r = report(
+            90,
+            &[
+                ("https://a.com/warns", &[("links/x", "warn")]),
+                ("https://a.com/fails", &[("links/y", "fail")]),
+                ("https://a.com/other", &[("links/z", "fail")]),
+                ("https://a.com/info", &[("links/x", "info")]),
+            ],
+        );
+        r.pages[0].score = 50;
+        r.pages[2].score = 10;
+        r.pages[2].findings[0].category = "images".into();
+        let urls = |cat| -> Vec<&str> {
+            pages_worst_first(&r, cat)
+                .iter()
+                .map(|(p, _)| p.url.rsplit('/').next().unwrap())
+                .collect()
+        };
+        // The failing page leads although the warning one has the lower score.
+        assert_eq!(urls(Some("links")), ["fails", "warns"]);
+        assert_eq!(urls(None), ["other", "warns", "fails", "info"]);
+        // Another category's failure is left out of the count.
+        assert_eq!(page_issues(&r.pages[2], Some("links")).fail, 0);
+
+        // A warning found only across the site still has somewhere to show.
+        let site = |category: &str, status: &str| -> SiteFinding {
+            serde_json::from_str(&format!(
+                r#"{{"rule_id":"r","category":"{category}","title":"t","status":"{status}","severity":"warning",
+                   "message":"m","details":null,"evidence":null,"fix":null,"key":"k","urls":[]}}"#
+            ))
+            .unwrap()
+        };
+        r.site.findings = vec![
+            site("crawlability", "pass"),
+            site("crawlability", "warn"),
+            site("links", "fail"),
+        ];
+        assert!(pages_worst_first(&r, Some("crawlability")).is_empty());
+        let found = site_findings_in(&r, "crawlability");
+        assert_eq!(issues_label(&site_finding_issues(&found)), "1 ISSUE");
     }
 
     #[test]
