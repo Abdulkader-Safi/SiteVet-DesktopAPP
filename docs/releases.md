@@ -1,5 +1,13 @@
 # Releases
 
+## v1.1.0 (2026-12-27)
+
+Audits now run on sitevet 0.8.1.
+
+- Fixed: the contact details check said "no address" when the address was the text of a Google Maps link. A Maps link with a number in its text now counts as an address (issue #11).
+- With rendered checks on, a page that fails to render in Chrome is tried once more at the end. If it fails again, you get one accessibility warning with the reason. The speed checks say "Not measured" and no longer lower the score.
+- Your score can move on the first audit after this update. History and Changes show a note when two runs used different sitevet versions.
+
 ## v1.0.2 (2026-12-27)
 
 Copy findings out of a report.
