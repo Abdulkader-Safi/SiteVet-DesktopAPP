@@ -1,5 +1,13 @@
 # Releases
 
+## v1.0.1 (2026-12-27)
+
+The Pages tab now shows every issue it counts.
+
+- Fixed: a category could count a warning and list no page for it, because the warning came from a site-wide check. Pick a category and its site-wide findings are now the first row.
+- Fixed: failures were hard to find in a category. Pages that fail in it now come first, then pages with warnings, and each page's label counts that category only.
+- On a page, failures are listed first, then warnings, then info.
+
 ## v1.0.0 (2026-12-27)
 
 Audits now run on sitevet 0.8.0, which raises fewer false alarms.

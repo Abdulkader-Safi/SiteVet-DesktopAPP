@@ -6910,7 +6910,7 @@ dependencies = [
 
 [[package]]
 name = "sitevet-desktop"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "embed-resource",
