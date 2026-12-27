@@ -1,5 +1,15 @@
 # Releases
 
+## v1.0.0 (2026-12-27)
+
+Audits now run on sitevet 0.8.0, which raises fewer false alarms.
+
+- A noindex page past the start page, a missing Organization schema on inner pages, and external sites that refuse the request (401, 403, 429) are now info, so they no longer lower the score.
+- Duplicate checks skip noindex pages and pages whose canonical points elsewhere. Pages of a paginated series can share a title and description.
+- There are 104 checks instead of 105: two of them reported the same noindex tag.
+- History and Changes show a note when the two runs used different sitevet versions, since some fixed or new issues may come from the updated checks. Your score can move on the first audit after this update for the same reason.
+- Security: `serde_json` is updated for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
 ## v0.5.0 (2026-11-24)
 
 - Windows: the SiteVet icon now shows on the window, the taskbar, the Start menu and the desktop shortcut. Before, Windows showed its generic icon, because the icon was never built into the .exe (issue #8).
