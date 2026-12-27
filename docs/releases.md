@@ -1,5 +1,12 @@
 # Releases
 
+## v1.0.2 (2026-12-27)
+
+Copy findings out of a report.
+
+- The text on a finding can be selected and copied: title, rule name, message, evidence and fix (issue #12).
+- Copy, at the top right of each finding, puts all of it on the clipboard with the page URL, ready for a ticket or a chat.
+
 ## v1.0.1 (2026-12-27)
 
 The Pages tab now shows every issue it counts.
