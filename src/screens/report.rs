@@ -587,18 +587,31 @@ impl AppView {
 
     fn render_changes(&self, report: &AuditReport, cx: &mut Context<Self>) -> Div {
         let p = cx.pal();
+        let site = self.site();
         // From History's "Open the full comparison": the two runs picked there.
-        let (title, diff) = match (self.changes_from_history, &self.compare_cache) {
+        let (title, diff, runs) = match (self.changes_from_history, &self.compare_cache) {
             (true, Some(((a, b), d))) => {
-                let site = self.site();
                 let n = |id| site.and_then(|s| s.run_number(id)).unwrap_or(0);
                 (
                     format!("Run {} to run {}", n(*a), n(*b)),
                     Some((**d).clone()),
+                    Some((*a, *b)),
                 )
             }
-            _ => ("Since the last run".to_string(), report.changes.clone()),
+            _ => (
+                "Since the last run".to_string(),
+                report.changes.clone(),
+                report
+                    .changes
+                    .as_ref()
+                    .and_then(|c| c.baseline.run_id)
+                    .zip(site.map(|s| s.latest_run().id)),
+            ),
         };
+        let note = site
+            .zip(runs)
+            .and_then(|(s, (a, b))| s.engine_note(a, b))
+            .map(|n| div().small().text_color(p.muted).child(n));
         let body = match diff {
             None => div().body().text_color(p.muted).child(
                 "This run has nothing to compare with. Turn on \"Compare with the last run\" and audit the site again.",
@@ -617,6 +630,7 @@ impl AppView {
                         .child(ui::kpi_value_unit(d.pages_added.len().to_string(), "pages added", &p))
                         .child(ui::kpi_value_unit(d.pages_removed.len().to_string(), "pages removed", &p)),
                 )
+                .children(note)
                 .child(change_list("fixed", &d.fixed, p.pass, None, &p))
                 .child(change_list("new", &d.new_failures, p.fail, None, &p)),
         };

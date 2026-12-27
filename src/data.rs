@@ -25,6 +25,20 @@ impl Site {
         self.runs.iter().position(|r| r.id == id).map(|i| i + 1)
     }
 
+    /// A note for comparing two runs made by different sitevet versions: the checks change
+    /// between versions, so an issue can come or go on a site nobody touched.
+    pub fn engine_note(&self, a: sitevet::RunId, b: sitevet::RunId) -> Option<String> {
+        let run = |id| self.runs.iter().find(|r| r.id == id);
+        let (va, vb) = (&run(a)?.sitevet_version, &run(b)?.sitevet_version);
+        (va != vb).then(|| {
+            format!(
+                "Run {} used sitevet {va} and run {} used {vb}. Some of these changes may come from updated checks.",
+                self.run_number(a).unwrap_or(0),
+                self.run_number(b).unwrap_or(0),
+            )
+        })
+    }
+
     pub fn host(&self) -> &str {
         host_of(&self.origin)
     }
@@ -549,5 +563,21 @@ mod tests {
         assert_eq!(sites[0].run_number(last), Some(2));
         assert_eq!(sites[0].latest.score, 91);
         assert_eq!(sites[0].host(), "a.com");
+    }
+
+    #[test]
+    fn engine_note_only_across_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = History::open(Some(dir.path().join("h.db"))).unwrap();
+        let mut r = report(74, &[]);
+        let one = h.save(&r).unwrap();
+        let two = h.save(&r).unwrap();
+        r.sitevet_version = "0.8.0".into();
+        let three = h.save(&r).unwrap();
+        let site = &load_sites_from(&h).unwrap()[0];
+        assert_eq!(site.engine_note(one, two), None);
+        let note = site.engine_note(two, three).unwrap();
+        assert!(note.starts_with("Run 2 used sitevet 0.7.0 and run 3 used 0.8.0."));
+        assert_eq!(site.engine_note(one, 999), None);
     }
 }

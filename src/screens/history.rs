@@ -244,6 +244,10 @@ impl AppView {
             .p(px(16.))
             .child(ui::label(format!("RUN {} TO RUN {}", n(a), n(b)), &p))
             .children(
+                site.engine_note(a, b)
+                    .map(|t| div().small().text_color(p.muted).child(t)),
+            )
+            .children(
                 diff.as_ref()
                     .map(|d| change_list("fixed", &d.fixed, p.pass, Some(3), &p)),
             )
