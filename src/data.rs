@@ -113,6 +113,31 @@ pub fn status_rank(status: Status) -> u8 {
     }
 }
 
+/// A finding as plain text, for pasting into a chat or a ticket. `urls` are the pages it is on.
+pub fn finding_text(f: &Finding, urls: &[String]) -> String {
+    let status = match f.status {
+        Status::Fail => "FAIL",
+        Status::Warn => "WARN",
+        Status::Pass => "PASS",
+        _ => "INFO",
+    };
+    let mut lines = vec![
+        format!("[{status}] {} ({})", f.title, f.rule_id),
+        f.message.clone(),
+    ];
+    lines.extend(f.evidence.clone());
+    lines.extend(f.fix.as_ref().map(|fix| format!("Fix: {fix}")));
+    match urls {
+        [] => {}
+        [url] => lines.push(format!("Page: {url}")),
+        _ => {
+            lines.push("Pages:".into());
+            lines.extend(urls.iter().map(|u| format!("- {u}")));
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn pages_label(n: usize) -> String {
     format!("{n} {}", if n == 1 { "PAGE" } else { "PAGES" })
 }

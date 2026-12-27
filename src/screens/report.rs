@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use sitevet::{
@@ -348,7 +349,12 @@ impl AppView {
                     .px(px(24.))
                     .py(px(20.))
                     .overflow_y_scroll()
-                    .children(site_findings.iter().map(|f| site_card(f, &p))),
+                    .children(
+                        site_findings
+                            .iter()
+                            .enumerate()
+                            .map(|(i, f)| site_card(i, f, &p)),
+                    ),
             )
         } else {
             self.page_detail(selected, cx)
@@ -419,11 +425,17 @@ impl AppView {
         let items: Vec<AnyElement> = match self.detail {
             DetailTab::Findings => issues
                 .iter()
-                .map(|f| finding_card(f, &p).into_any_element())
+                .enumerate()
+                .map(|(i, f)| {
+                    finding_card(i, f, std::slice::from_ref(&page.url), &p).into_any_element()
+                })
                 .collect(),
             DetailTab::Passed => passed
                 .iter()
-                .map(|f| finding_card(f, &p).into_any_element())
+                .enumerate()
+                .map(|(i, f)| {
+                    finding_card(i, f, std::slice::from_ref(&page.url), &p).into_any_element()
+                })
                 .collect(),
             DetailTab::Measurements => metrics
                 .iter()
@@ -563,7 +575,10 @@ impl AppView {
         let p = cx.pal();
         let mut findings: Vec<_> = report.site.findings.iter().collect();
         findings.sort_by_key(|f| data::status_rank(f.finding.status));
-        let cards = findings.into_iter().map(|sf| site_card(sf, &p));
+        let cards = findings
+            .into_iter()
+            .enumerate()
+            .map(|(i, sf)| site_card(i, sf, &p));
         div()
             .flex()
             .flex_col()
@@ -746,15 +761,15 @@ fn category_row(
 }
 
 /// A site-wide finding, with the pages it touches.
-fn site_card(sf: &SiteFinding, p: &Palette) -> Div {
-    let urls = sf.urls.iter().take(8).map(|u| {
+fn site_card(i: usize, sf: &SiteFinding, p: &Palette) -> Stateful<Div> {
+    let urls = sf.urls.iter().take(8).enumerate().map(|(n, u)| {
         div()
             .mono_small()
             .text_color(p.muted)
-            .child(data::path_of(u))
+            .child(SelectableText::new(("url", n), data::path_of(u)))
     });
     let more = sf.urls.len().saturating_sub(8);
-    finding_card(&sf.finding, p)
+    finding_card(i, &sf.finding, &sf.urls, p)
         .children(urls)
         .when(more > 0, |d| {
             d.child(ui::micro(format!("AND {more} MORE"), p.muted))
@@ -762,8 +777,12 @@ fn site_card(sf: &SiteFinding, p: &Palette) -> Div {
 }
 
 /// Status badge, title, rule ID, message, evidence in a sunken mono block, and the fix.
-pub fn finding_card(f: &Finding, p: &Palette) -> Div {
+pub fn finding_card(i: usize, f: &Finding, urls: &[String], p: &Palette) -> Stateful<Div> {
+    let copy = data::finding_text(f, urls);
     div()
+        // The key names the rule, page and evidence, so a selection never carries over to the
+        // card that takes this place on another page.
+        .id(ElementId::NamedInteger(f.key.clone().into(), i as u64))
         .flex()
         .flex_col()
         .flex_none()
@@ -784,7 +803,7 @@ pub fn finding_card(f: &Finding, p: &Palette) -> Div {
                         .title()
                         .text_color(p.text)
                         .whitespace_nowrap()
-                        .child(f.title.clone()),
+                        .child(SelectableText::new("title", f.title.clone())),
                 )
                 .child(ui::spacer())
                 .child(
@@ -792,10 +811,18 @@ pub fn finding_card(f: &Finding, p: &Palette) -> Div {
                         .mono_small()
                         .text_color(p.muted)
                         .whitespace_nowrap()
-                        .child(f.rule_id.clone()),
-                ),
+                        .child(SelectableText::new("rule", f.rule_id.clone())),
+                )
+                .child(ui::link("copy", "Copy", p).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                })),
         )
-        .child(div().body().text_color(p.text).child(f.message.clone()))
+        .child(
+            div()
+                .body()
+                .text_color(p.text)
+                .child(SelectableText::new("message", f.message.clone())),
+        )
         .when_some(f.evidence.clone(), |d, e| {
             d.child(
                 div()
@@ -806,7 +833,7 @@ pub fn finding_card(f: &Finding, p: &Palette) -> Div {
                     .border_color(p.border)
                     .mono_small()
                     .text_color(p.text)
-                    .child(e),
+                    .child(SelectableText::new("evidence", e)),
             )
         })
         .when_some(f.fix.clone(), |d, fix| {
@@ -822,7 +849,7 @@ pub fn finding_card(f: &Finding, p: &Palette) -> Div {
                             .min_w_0()
                             .small()
                             .text_color(p.muted)
-                            .child(fix),
+                            .child(SelectableText::new("fix", fix)),
                     ),
             )
         })
@@ -963,4 +990,84 @@ pub fn change_list(
                 ),
         )
         .children(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // `gpui_kit::*` brings its own `test`, which would otherwise expand into itself.
+    use core::prelude::v1::test;
+
+    struct Card(FocusHandle, Finding);
+
+    impl Render for Card {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let url = ["https://a.com/x".to_string()];
+            div()
+                .track_focus(&self.0)
+                .w(px(800.))
+                .child(finding_card(0, &self.1, &url, &cx.pal()))
+        }
+    }
+
+    /// Drag across a card and press the copy keys, then click its Copy button.
+    #[gpui_kit::test]
+    fn finding_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+        let finding: Finding = serde_json::from_str(
+            r#"{"rule_id":"links/weak","category":"links","title":"Weak anchor text","status":"warn",
+                "severity":"warning","message":"1 generic link","details":null,"evidence":"click here",
+                "fix":"Describe the destination.","key":"k"}"#,
+        )
+        .unwrap();
+        let window = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(true, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                cx.new(|_| Card(focus, finding))
+            })
+            .unwrap()
+            .0
+        });
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.run_until_parked();
+        let copied = |cx: &mut VisualTestContext| {
+            cx.read_from_clipboard()
+                .and_then(|c| c.text())
+                .unwrap_or_default()
+        };
+
+        // From just left of the title, down across the card to its bottom-right corner.
+        cx.simulate_mouse_down(
+            point(px(70.), px(24.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        let mut at = point(px(70.), px(24.));
+        for step in 1..=30 {
+            at = point(px(70. + 23. * step as f32), px(24. + 5. * step as f32));
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        }
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-c");
+        let text = copied(&mut cx);
+        for part in [
+            "Weak anchor text",
+            "links/weak",
+            "1 generic link",
+            "click here",
+            "Describe the",
+        ] {
+            assert!(text.contains(part), "{part} missing from {text:?}");
+        }
+
+        cx.simulate_click(point(px(770.), px(24.)), Modifiers::default());
+        assert_eq!(
+            copied(&mut cx),
+            "[WARN] Weak anchor text (links/weak)\n1 generic link\nclick here\n\
+             Fix: Describe the destination.\nPage: https://a.com/x"
+        );
+    }
 }
