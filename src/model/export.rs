@@ -6,6 +6,7 @@ use std::sync::Arc;
 use sitevet::{AuditReport, Format};
 
 use super::format::{host_of, time};
+use super::report_html;
 
 /// The three formats in menu order: format, menu label, what it is for, file extension.
 pub const FORMATS: [(Format, &str, &str, &str); 3] = [
@@ -59,7 +60,11 @@ pub async fn write_report(
     format: Format,
     path: PathBuf,
 ) -> std::io::Result<()> {
-    std::fs::write(path, sitevet::render(&report, format))
+    let text = match format {
+        Format::Html => report_html::render(&report)?,
+        _ => sitevet::render(&report, format),
+    };
+    std::fs::write(path, text)
 }
 
 #[cfg(test)]
