@@ -1,5 +1,19 @@
 # Releases
 
+## v1.2.0 (2026-12-29)
+
+Choose which categories an audit runs. Audits now run on sitevet 0.10.0, which checks whether AI agents can use a site.
+
+- The new audit form and Settings list every category by name. Pick the ones you want, or none to run everything. This replaces the "Only categories" and "Skip categories" text fields. "Pick for AI search" selects eight categories in one click.
+- Picking Accessibility turns on rendered checks, unless you have a PageSpeed key. Without either it ran no checks and scored 100.
+- New category, Agentic browsing. It warns about a broken `llms.txt`, a broken Agentic Resource Discovery file, and forms marked up for agents that they can't use. A site with none of these loses no points.
+- The Site-wide tab shows the agent checklist and other measurements across the site, such as the link graph and click depth.
+- A run is compared with the last run of the same categories. History names the categories a partial run covered, leaves it off the overall line, and says so when you compare two runs that covered different ones.
+- "Run audit again" in History repeats the categories of the latest run. Everything else comes from your defaults.
+- Site-wide problems now count in a site's issue total.
+- Saved defaults with a misspelled category still work: the unknown name is dropped. A saved skip list becomes the matching picks.
+- Your score can move on the first audit after this update, because of the new category.
+
 ## v1.1.0 (2026-12-27)
 
 Audits now run on sitevet 0.8.1.
