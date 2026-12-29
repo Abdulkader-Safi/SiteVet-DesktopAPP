@@ -8,12 +8,18 @@ use sitevet::{History, Options};
 use super::format::join_and;
 
 /// The sitevet version this app was built with. The crate does not export it, so it comes from
-/// the lock file.
+/// the lock file. Read by line, because Git on Windows checks it out with CRLF.
 pub fn engine_version() -> &'static str {
-    include_str!("../../Cargo.lock")
-        .split_once("name = \"sitevet\"\nversion = \"")
-        .and_then(|(_, rest)| rest.split('"').next())
-        .unwrap_or("unknown")
+    version_in(include_str!("../../Cargo.lock")).unwrap_or("unknown")
+}
+
+fn version_in(lock: &str) -> Option<&str> {
+    let mut lines = lock.lines();
+    lines.find(|l| *l == "name = \"sitevet\"")?;
+    lines
+        .next()?
+        .strip_prefix("version = \"")?
+        .strip_suffix('"')
 }
 
 pub fn category_name(id: &str) -> String {
@@ -234,6 +240,8 @@ mod tests {
     #[test]
     fn engine_version_is_read_from_the_lock_file() {
         assert!(engine_version().starts_with(|c: char| c.is_ascii_digit()));
+        let windows = "name = \"sitevet\"\r\nversion = \"0.10.0\"\r\n";
+        assert_eq!(version_in(windows), Some("0.10.0"));
     }
 
     #[test]
