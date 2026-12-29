@@ -1,5 +1,20 @@
 # Releases
 
+## v2.0.0 (2026-12-29)
+
+A new design for the whole app and for the HTML report.
+
+- Overview is a new tab. It lists what to fix first, the score with what is behind it, every category, and the AI agent checklist.
+- Issues and Pages keep the list on the left and the details on the right. Both have a search and a category filter.
+- Every page has three tabs: what to fix, its measurements, and the checks it passed.
+- Changes groups what is new and what is fixed by issue. History has a new score chart, and you can pick any two runs to compare.
+- A running audit shows four steps, the finished pages with their counts, and an activity log you can copy. When it ends you choose when to open the report.
+- Several sites have one screen: the ones that need you first, then running, waiting and done.
+- The HTML report has the new design, light and dark. It is still one file that works offline and prints to PDF.
+- Keyboard: P searches sites, / searches the list, C opens the categories, Esc closes. Every button shows a ring when it has focus.
+- An address with a user name or password in it is refused, because addresses are saved in history and reports.
+- Your history and saved defaults carry over.
+
 ## v1.2.0 (2026-12-29)
 
 Choose which categories an audit runs. Audits now run on sitevet 0.10.0, which checks whether AI agents can use a site.
