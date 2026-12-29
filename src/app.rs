@@ -130,8 +130,9 @@ pub struct LiveRun {
     pub warn: u32,
     pub fail: u32,
     pub report: Option<Arc<AuditReport>>,
-    /// The site's run count and last score before this run, when it has history.
-    pub prev: Option<(usize, u8)>,
+    /// The site's run count before this run, when it has history, and the last score if that
+    /// run covered the same categories.
+    pub prev: Option<(usize, Option<u8>)>,
 }
 
 impl LiveRun {
@@ -454,7 +455,7 @@ impl AppView {
         }
         self.selected = Some(origin.to_string());
         self.screen = Screen::Report;
-        if self.tab == Tab::History {
+        if matches!(self.tab, Tab::History | Tab::Changes) {
             self.load_history(cx);
         }
         cx.notify();
@@ -509,6 +510,9 @@ impl AppView {
         if tab == Tab::History {
             // Runs that failed to load get another try each time History opens.
             self.load_failed.clear();
+        }
+        // Changes needs the baseline's report too, to say when it covered other categories.
+        if matches!(tab, Tab::History | Tab::Changes) {
             self.load_history(cx);
         }
         if tab != Tab::Changes {
@@ -614,12 +618,14 @@ impl AppView {
         cx.notify();
     }
 
-    /// "Run audit again" from history: the saved defaults on the site's start URL.
+    /// "Run audit again" from history: the latest run's categories on the site's start URL,
+    /// with the saved defaults for everything else.
     pub fn rerun(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.site().map(|s| s.latest.start_url.clone()) else {
+        let Some(last) = self.site().map(|s| s.latest.clone()) else {
             return;
         };
-        self.start_one(url, self.defaults.clone(), cx);
+        let settings = self.defaults.with_categories_of(&last.options);
+        self.start_one(last.start_url.clone(), settings, cx);
     }
 
     // ---- Deleting from history ----
@@ -755,7 +761,11 @@ impl AppView {
     // ---- The audit engine ----
 
     fn new_run(&self, url: String, settings: AuditSettings) -> LiveRun {
-        let prev = self.site_for(&url).map(|s| (s.runs.len(), s.latest.score));
+        let picks = data::coverage(&settings.options);
+        let prev = self.site_for(&url).map(|s| {
+            let same = data::coverage(&s.latest.options) == picks;
+            (s.runs.len(), same.then_some(s.latest.score))
+        });
         LiveRun {
             max_pages: settings.options.max_pages,
             url,
@@ -888,8 +898,11 @@ impl AppView {
         let o = &run.settings.options;
         let rendered = if o.browser { "on" } else { "off" };
         let line = format!(
-            "Options: up to {} pages, depth {}, {} requests at a time, rendered checks {rendered}",
-            o.max_pages, o.max_depth, o.concurrency
+            "Options: up to {} pages, depth {}, {} requests at a time, rendered checks {rendered}, {}",
+            o.max_pages,
+            o.max_depth,
+            o.concurrency,
+            data::partial_label(o).unwrap_or("all categories".into())
         );
         run.log(LogLevel::Info, line);
         run.started_clock = time::now_clock();
@@ -1235,7 +1248,15 @@ impl AppView {
             let row = match run {
                 Some(r) => self.running_row(r, &host, &p),
                 None => {
-                    let issues = data::site_issues(&site.latest);
+                    let mut issues = data::site_issues(&site.latest);
+                    let partial = data::partial_label(&site.latest.options).is_some();
+                    let sub = if partial {
+                        // The fail count would not fit beside it.
+                        issues.fail = 0;
+                        format!("PARTIAL · {}", data::issues_label(&issues))
+                    } else {
+                        data::issues_label(&issues)
+                    };
                     let del = site.origin.clone();
                     let right = div()
                         .flex()
@@ -1256,7 +1277,7 @@ impl AppView {
                             ),
                         )
                         .child(ui::score_chip(site.latest.score, &p));
-                    site_row(&host, data::issues_label(&issues), p.muted, right, &p)
+                    site_row(&host, sub, p.muted, right, &p)
                 }
             };
             rows.push(

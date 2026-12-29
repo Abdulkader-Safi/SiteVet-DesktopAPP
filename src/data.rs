@@ -145,7 +145,8 @@ pub fn pages_label(n: usize) -> String {
 /// For a whole site, issues are distinct failing or warning rules and fail counts every
 /// failing finding, so "9 ISSUES · 29 FAIL" reads as nine problems found 29 times.
 pub fn site_issues(report: &AuditReport) -> Issues {
-    let findings = report.pages.iter().flat_map(|p| &p.findings);
+    let site = report.site.findings.iter().map(|f| &f.finding);
+    let findings = report.pages.iter().flat_map(|p| &p.findings).chain(site);
     let mut rules = BTreeSet::new();
     let mut fail = 0;
     for f in findings {
@@ -177,32 +178,103 @@ pub fn issues_label(i: &Issues) -> String {
     }
 }
 
-/// The SDK's category names (its own table is private).
-const CATEGORY_NAMES: [(&str, &str); 17] = [
-    ("core-seo", "Core SEO"),
-    ("content", "Content"),
-    ("links", "Links"),
-    ("images", "Images"),
-    ("structured-data", "Structured data"),
-    ("security", "Security"),
-    ("crawlability", "Crawlability"),
-    ("url-structure", "URL structure"),
-    ("social-media", "Social media"),
-    ("internationalization", "Internationalization"),
-    ("legal", "Legal"),
-    ("analytics", "Analytics"),
-    ("eeat", "E-E-A-T"),
-    ("accessibility", "Accessibility"),
-    ("performance", "Performance"),
-    ("answer-engine", "Answer engine"),
-    ("site", "Site-wide"),
-];
-
 pub fn category_name(id: &str) -> String {
-    CATEGORY_NAMES
+    sitevet::categories()
         .iter()
-        .find(|(c, _)| *c == id)
-        .map_or_else(|| id.to_string(), |(_, n)| n.to_string())
+        .find(|c| c.id == id)
+        .map_or(id, |c| c.name)
+        .to_string()
+}
+
+/// `options.only` for the picked categories. None or all picked runs everything.
+pub fn only_for(picked: &BTreeSet<&str>) -> Vec<String> {
+    let all = sitevet::categories();
+    if picked.len() == all.len() {
+        return Vec::new();
+    }
+    all.iter()
+        .filter(|c| picked.contains(c.id))
+        .map(|c| c.id.to_string())
+        .collect()
+}
+
+/// The categories an audit with these options runs, in report order.
+pub fn coverage(o: &Options) -> Vec<&'static str> {
+    let has = |list: &[String], id: &str| list.iter().any(|c| c == id);
+    sitevet::categories()
+        .iter()
+        .map(|c| c.id)
+        .filter(|id| (o.only.is_empty() || has(&o.only, id)) && !has(&o.skip, id))
+        .collect()
+}
+
+/// "Core SEO, Links only" for an audit that left categories out, `None` for a full one.
+pub fn partial_label(o: &Options) -> Option<String> {
+    let ran = coverage(o);
+    let names = |ids: Vec<&str>| {
+        ids.into_iter()
+            .map(category_name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let all = sitevet::categories();
+    match (ran.len(), all.len() - ran.len()) {
+        (_, 0) => None,
+        (0, _) => Some("No categories".into()),
+        (1..=3, _) => Some(format!("{} only", names(ran))),
+        (_, 1..=3) => {
+            let left_out = all.iter().map(|c| c.id).filter(|c| !ran.contains(c));
+            Some(format!("All except {}", names(left_out.collect())))
+        }
+        (n, _) => Some(format!("{n} of {} categories", all.len())),
+    }
+}
+
+/// A picked category does nothing without Chrome, and there is no PageSpeed key to stand in
+/// for it. Such an audit could run no checks at all and score 100.
+pub fn needs_chrome(o: &Options) -> bool {
+    let key = o
+        .psi_key
+        .clone()
+        .or_else(|| std::env::var("SITEVET_PSI_KEY").ok())
+        .is_some_and(|k| !k.is_empty());
+    let ran = coverage(o);
+    !o.only.is_empty()
+        && !key
+        && sitevet::categories()
+            .iter()
+            .any(|c| c.needs_browser && ran.contains(&c.id))
+}
+
+/// Whether any category in the audit has something to gain from rendered checks.
+pub fn uses_chrome(o: &Options) -> bool {
+    let ran = coverage(o);
+    let rendered = |category, stage| stage == sitevet::Stage::Rendered && ran.contains(&category);
+    sitevet::all_rules()
+        .iter()
+        .any(|r| rendered(r.meta().category, r.meta().stage))
+        || sitevet::all_collectors()
+            .iter()
+            .any(|c| rendered(c.meta().category, c.meta().stage))
+}
+
+/// Whether the audit runs anything that can move the score. Some categories only measure.
+pub fn has_scored_checks(o: &Options) -> bool {
+    let ran = coverage(o);
+    sitevet::all_rules()
+        .iter()
+        .any(|r| ran.contains(&r.meta().category))
+}
+
+/// Makes saved options safe to run and to show in the picker: unknown categories go (sitevet
+/// refuses them since 0.9), and `skip`, which has no field any more, becomes `only`.
+fn clean_categories(o: &mut Options) {
+    let known = |c: &String| sitevet::categories().iter().any(|k| k.id == c);
+    o.only.retain(known);
+    o.skip.retain(known);
+    o.only = only_for(&coverage(o).into_iter().collect());
+    o.skip.clear();
+    o.browser |= needs_chrome(o);
 }
 
 /// `https://example.com` for any URL on that site, the way the history database groups
@@ -272,21 +344,42 @@ pub fn load_report(id: sitevet::RunId) -> Result<AuditReport, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Saves a finished report, first attaching a diff against the site's previous run when
-/// `compare` is on. Returns the new run ID. Blocking.
+/// Saves a finished report, first attaching a diff against the site's last run of the same
+/// categories when `compare` is on. Returns the new run ID. Blocking.
 pub fn save_report(report: &mut AuditReport, compare: bool) -> Result<sitevet::RunId, String> {
     let history = History::open(None).map_err(|e| e.to_string())?;
-    if compare
-        && let Some(prev) = history
-            .latest_for(&report.start_url)
-            .map_err(|e| e.to_string())?
-        && let Ok(baseline) = history.load(prev)
-    {
+    save_report_to(&history, report, compare)
+}
+
+pub fn save_report_to(
+    history: &History,
+    report: &mut AuditReport,
+    compare: bool,
+) -> Result<sitevet::RunId, String> {
+    if compare && let Some((prev, baseline)) = last_like(history, report)? {
         let mut diff = sitevet::diff(&baseline, report);
         diff.baseline.run_id = Some(prev);
         report.changes = Some(diff);
     }
     history.save(report).map_err(|e| e.to_string())
+}
+
+/// The site's newest run that covered the same categories as `report`. The score counts only
+/// the categories that ran, so any other run says nothing about it.
+// ponytail: loads reports newest first until one matches, since summaries don't carry the
+// options. Usually the first one; a site's first partial audit reads its whole history once.
+fn last_like(
+    history: &History,
+    report: &AuditReport,
+) -> Result<Option<(sitevet::RunId, AuditReport)>, String> {
+    let want = coverage(&report.options);
+    let runs = history
+        .list(Some(&report.start_url), usize::MAX >> 1)
+        .map_err(|e| e.to_string())?;
+    Ok(runs
+        .into_iter()
+        .filter_map(|r| Some((r.id, history.load(r.id).ok()?)))
+        .find(|(_, r)| coverage(&r.options) == want))
 }
 
 /// Removes runs from history. Returns how many were there to remove. Blocking.
@@ -329,6 +422,15 @@ impl Default for AuditSettings {
 const EXTERNAL_LINKS_RULE: &str = "links/broken-external";
 
 impl AuditSettings {
+    /// These settings with the categories an earlier run covered.
+    pub fn with_categories_of(&self, run: &Options) -> Self {
+        let mut s = self.clone();
+        s.options.only = run.only.clone();
+        s.options.skip = run.skip.clone();
+        clean_categories(&mut s.options);
+        s
+    }
+
     /// The options one audit runs with.
     // ponytail: the link checker still sends HEAD requests to external links when this is
     // off; only the rule's verdict is dropped. Skipping the requests needs an SDK option.
@@ -375,8 +477,9 @@ pub fn settings_to_toml(s: &AuditSettings) -> Result<String, String> {
 pub fn settings_from_toml(text: &str) -> Result<AuditSettings, String> {
     let mut table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let desktop = table.remove("desktop");
-    let options = Options::from_toml_str(&toml::to_string(&table).map_err(|e| e.to_string())?)
+    let mut options = Options::from_toml_str(&toml::to_string(&table).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    clean_categories(&mut options);
     let mut s = AuditSettings {
         options,
         ..Default::default()
@@ -595,6 +698,8 @@ mod tests {
         assert!(pages_worst_first(&r, Some("crawlability")).is_empty());
         let found = site_findings_in(&r, "crawlability");
         assert_eq!(issues_label(&site_finding_issues(&found)), "1 ISSUE");
+        // The site's own count has them too: three rules on pages, one across the site.
+        assert_eq!(issues_label(&site_issues(&r)), "4 ISSUES · 3 FAIL");
     }
 
     #[test]
@@ -629,6 +734,124 @@ mod tests {
         assert_eq!(back.options.max_pages, 42);
         assert!(!back.check_external_links);
         assert_eq!(back.sites_at_a_time, 3);
+    }
+
+    #[test]
+    fn picked_categories() {
+        let all = sitevet::categories();
+        assert!(only_for(&BTreeSet::new()).is_empty());
+        assert!(only_for(&all.iter().map(|c| c.id).collect()).is_empty());
+        // The library's order, not the alphabet's or the order of the clicks.
+        assert_eq!(
+            only_for(&BTreeSet::from(["accessibility", "links", "core-seo"])),
+            ["core-seo", "links", "accessibility"]
+        );
+        for c in all {
+            assert_ne!(category_name(c.id), c.id);
+        }
+
+        let label = |only: &[&str], skip: &[&str]| {
+            let mut o = Options::default();
+            o.only = only.iter().map(|c| c.to_string()).collect();
+            o.skip = skip.iter().map(|c| c.to_string()).collect();
+            partial_label(&o)
+        };
+        assert_eq!(label(&[], &[]), None);
+        assert_eq!(
+            label(&["links", "core-seo"], &[]).unwrap(),
+            "Core SEO, Links only"
+        );
+        assert_eq!(label(&[], &["legal"]).unwrap(), "All except Legal");
+        assert_eq!(label(&["links"], &["links"]).unwrap(), "No categories");
+        let some = ["core-seo", "content", "links", "images"];
+        assert_eq!(
+            label(&some, &[]).unwrap(),
+            format!("4 of {} categories", all.len())
+        );
+    }
+
+    #[test]
+    fn saved_categories_are_cleaned_on_load() {
+        let load = |text: &str| settings_from_toml(text).unwrap().options;
+        let o = load(r#"only = ["Core SEO", "links"]"#);
+        assert_eq!(o.only, ["links"]);
+        assert!(o.validate().is_ok());
+        assert!(load(r#"only = ["nope"]"#).only.is_empty());
+
+        // A saved skip list becomes the picks that run the same audit.
+        let o = load(r#"skip = ["links", "nope"]"#);
+        assert!(o.skip.is_empty());
+        assert_eq!(o.only.len(), sitevet::categories().len() - 1);
+        assert_eq!(partial_label(&o).unwrap(), "All except Links");
+        let o = load("only = [\"links\", \"images\"]\nskip = [\"links\"]");
+        assert_eq!(o.only, ["images"]);
+    }
+
+    #[test]
+    fn accessibility_alone_always_has_a_way_to_run() {
+        let o = settings_from_toml(r#"only = ["accessibility"]"#)
+            .unwrap()
+            .options;
+        assert_eq!(o.browser, needs_chrome(&o));
+        let mut o = Options::default();
+        assert!(!needs_chrome(&o));
+        o.only = vec!["accessibility".into()];
+        o.psi_key = Some("key".into());
+        assert!(!needs_chrome(&o));
+        o.psi_key = Some(String::new());
+        assert!(needs_chrome(&o));
+        o.only = vec!["core-seo".into()];
+        assert!(!needs_chrome(&o) && !uses_chrome(&o) && has_scored_checks(&o));
+        o.only = vec!["performance".into()];
+        assert!(!needs_chrome(&o) && uses_chrome(&o));
+        o.only = vec!["site".into(), "answer-engine".into()];
+        assert!(!has_scored_checks(&o));
+    }
+
+    #[test]
+    fn running_again_repeats_the_categories() {
+        let mut defaults = AuditSettings::default();
+        defaults.options.only = vec!["images".into()];
+        defaults.options.max_pages = 7;
+        let mut run = Options::default();
+        // A full run stays full whatever the defaults pick.
+        let again = defaults.with_categories_of(&run).options;
+        assert_eq!((partial_label(&again), again.max_pages), (None, 7));
+        // A run from the CLI can have a skip list. The new run covers the same categories.
+        run.skip = vec!["links".into()];
+        let again = defaults.with_categories_of(&run).options;
+        assert_eq!(coverage(&again), coverage(&run));
+        run = Options::default();
+        run.only = vec!["accessibility".into()];
+        let again = defaults.with_categories_of(&run).options;
+        assert_eq!(again.only, ["accessibility"]);
+        assert_eq!(again.browser, needs_chrome(&again));
+    }
+
+    #[test]
+    fn a_run_is_compared_with_the_last_one_like_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = History::open(Some(dir.path().join("h.db"))).unwrap();
+        let save = |score, only: &[&str]| {
+            let mut r = report(score, &[]);
+            r.options.only = only.iter().map(|c| c.to_string()).collect();
+            let id = save_report_to(&h, &mut r, true).unwrap();
+            (id, r.changes)
+        };
+        let (full, none) = save(78, &[]);
+        assert!(none.is_none());
+        let (links, none) = save(100, &["links"]);
+        assert!(none.is_none());
+        let change = save(80, &[]).1.unwrap();
+        assert_eq!(
+            (change.baseline.run_id, change.score_change),
+            (Some(full), 2)
+        );
+        let change = save(90, &["links"]).1.unwrap();
+        assert_eq!(
+            (change.baseline.run_id, change.score_change),
+            (Some(links), -10)
+        );
     }
 
     #[test]

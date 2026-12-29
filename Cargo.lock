@@ -7268,9 +7268,9 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sitevet"
-version = "0.8.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "245ea6b9f0583019ee260994f41422c42876911d0e7ffe27cb7917cb916da152"
+checksum = "71f1cb3356c83797a7ee2da1d56a15022daf5470a14b70fc64fd423db90337aa"
 dependencies = [
  "askama",
  "async-channel",

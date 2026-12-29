@@ -52,7 +52,7 @@ impl AppView {
         let options = self.render_options(
             Which::Defaults,
             true,
-            "Each new audit is compared with the site's last run, when it has one.".into(),
+            "Each new audit is compared with the site's last run of the same categories, when it has one.".into(),
             window,
             cx,
         );

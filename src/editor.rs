@@ -1,13 +1,15 @@
 //! The audit options editor: limits, checks and "all options". The new audit form and the
 //! defaults in Settings each own one.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use sitevet::Options;
 
 use crate::app::{AppView, input};
-use crate::data::AuditSettings;
+use crate::data::{self, AuditSettings};
 use crate::theme::{ActivePalette, Palette, TextStyles};
 use crate::ui;
 
@@ -30,21 +32,13 @@ fn opt_str(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-fn list(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect()
-}
-
 fn num<T: std::str::FromStr>(name: &str, s: &str) -> Result<T, String> {
     s.trim()
         .parse()
         .map_err(|_| format!("{name} must be a whole number"))
 }
 
-const EXTRAS: [ExtraSpec; 10] = [
+const EXTRAS: [ExtraSpec; 8] = [
     ExtraSpec {
         name: "DELAY MS",
         get: |o| o.delay_ms.to_string(),
@@ -66,22 +60,6 @@ const EXTRAS: [ExtraSpec; 10] = [
         get: |o| o.user_agent.clone().unwrap_or_default(),
         apply: |o, v| {
             o.user_agent = opt_str(v);
-            Ok(())
-        },
-    },
-    ExtraSpec {
-        name: "ONLY CATEGORIES",
-        get: |o| o.only.join(", "),
-        apply: |o, v| {
-            o.only = list(v);
-            Ok(())
-        },
-    },
-    ExtraSpec {
-        name: "SKIP CATEGORIES",
-        get: |o| o.skip.join(", "),
-        apply: |o, v| {
-            o.skip = list(v);
             Ok(())
         },
     },
@@ -130,6 +108,18 @@ const EXTRAS: [ExtraSpec; 10] = [
             Ok(())
         },
     },
+];
+
+/// The categories behind "Pick for AI search".
+const AI_SEARCH: [&str; 8] = [
+    "core-seo",
+    "crawlability",
+    "structured-data",
+    "content",
+    "eeat",
+    "accessibility",
+    "answer-engine",
+    "agentic-browsing",
 ];
 
 pub struct OptionsEditor {
@@ -200,13 +190,14 @@ impl OptionsEditor {
         for (spec, e) in EXTRAS.iter().zip(&self.extras) {
             (spec.apply)(&mut s.options, &v(e))?;
         }
+        s.options.browser |= data::needs_chrome(&s.options);
         s.options.validate().map_err(|e| e.to_string())?;
         Ok(s)
     }
 
     /// Whether the typed values differ from `defaults`. Unreadable fields count as different.
     pub fn differs_from(&self, defaults: &AuditSettings, cx: &App) -> bool {
-        let toml = |s: &AuditSettings| crate::data::settings_to_toml(s).ok();
+        let toml = |s: &AuditSettings| data::settings_to_toml(s).ok();
         self.read(cx).ok().and_then(|s| toml(&s)) != toml(defaults)
     }
 }
@@ -259,7 +250,75 @@ impl AppView {
         cx.notify();
     }
 
-    /// Limits, checks, the extra fields and the "Show all" link, for one editor.
+    fn pick(&mut self, which: Which, picked: &BTreeSet<&str>, cx: &mut Context<Self>) {
+        self.editor_mut(which).settings.options.only = data::only_for(picked);
+        cx.notify();
+    }
+
+    /// One chip per category. None picked runs everything.
+    fn render_categories(&self, which: Which, o: &Options, cx: &mut Context<Self>) -> Div {
+        let p = cx.pal();
+        let all = sitevet::categories();
+        let on = |id: &str| o.only.iter().any(|c| c == id);
+        let chips = all.iter().map(|c| {
+            ui::chip(c.id, c.name, on(c.id), &p).on_click(cx.listener(move |this, _, _, cx| {
+                let only = this.editor_mut(which).settings.options.only.clone();
+                let mut picked: BTreeSet<&str> = only.iter().map(String::as_str).collect();
+                if !picked.remove(c.id) {
+                    picked.insert(c.id);
+                }
+                this.pick(which, &picked, cx);
+            }))
+        });
+        let count = if o.only.is_empty() {
+            "ALL".to_string()
+        } else {
+            format!("{} OF {}", o.only.len(), all.len())
+        };
+        let note = if o.only.is_empty() {
+            "Nothing picked, so every category runs. Pick some to run only those."
+        } else if !data::has_scored_checks(o) {
+            "These categories only measure and have no checks, so the score will read 100."
+        } else {
+            "Only these run, and the score counts only them."
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(ui::label(format!("CATEGORIES · {count}"), &p))
+                    .child(ui::spacer())
+                    .child(
+                        ui::link("pick-ai", "Pick for AI search", &p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.pick(which, &AI_SEARCH.into_iter().collect(), cx)
+                            },
+                        )),
+                    )
+                    .when(!o.only.is_empty(), |d| {
+                        d.child(ui::link("pick-clear", "Clear", &p).on_click(cx.listener(
+                            move |this, _, _, cx| this.pick(which, &BTreeSet::new(), cx),
+                        )))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .w_full()
+                    .children(chips),
+            )
+            .child(div().small().text_color(p.muted).child(note))
+    }
+
+    /// Categories, limits, checks, the extra fields and the "Show all" link, for one editor.
     /// `sites_field` adds "Sites at a time"; `compare_desc` describes the compare switch.
     pub fn render_options(
         &mut self,
@@ -280,6 +339,33 @@ impl AppView {
             ed.sites_at_a_time.clone(),
         );
         let extras: Vec<Entity<InputState>> = ed.extras.clone();
+
+        // The options with the text fields in, since a PageSpeed key stands in for Chrome.
+        let mut typed = s.options.clone();
+        for (spec, e) in EXTRAS.iter().zip(&extras) {
+            let _ = (spec.apply)(&mut typed, &e.read(cx).value());
+        }
+        let chrome_forced = data::needs_chrome(&typed);
+        let chrome_desc = if chrome_forced {
+            "On because Accessibility is picked and needs it. Unpick it or add a PageSpeed key to turn this off."
+        } else if s.options.browser && !data::uses_chrome(&typed) {
+            "None of the picked categories use this. Turn it off for a faster audit."
+        } else {
+            "axe-core accessibility and Core Web Vitals. Uses your installed Chrome."
+        };
+        let toggle_chrome: fn(&mut AuditSettings) = if chrome_forced {
+            |_| {}
+        } else {
+            |s| {
+                let o = &mut s.options;
+                o.browser = !o.browser;
+                if !o.browser {
+                    o.render_crawl = false;
+                    o.screenshots = false;
+                }
+            }
+        };
+        let categories = self.render_categories(which, &typed, cx);
 
         let toggle_row = |id,
                           title,
@@ -308,18 +394,10 @@ impl AppView {
                     .child(toggle_row(
                         "browser",
                         "Rendered checks in Chrome",
-                        "axe-core accessibility and Core Web Vitals. Uses your installed Chrome."
-                            .into(),
-                        s.options.browser,
+                        chrome_desc.into(),
+                        s.options.browser || chrome_forced,
                         false,
-                        |s| {
-                            let o = &mut s.options;
-                            o.browser = !o.browser;
-                            if !o.browser {
-                                o.render_crawl = false;
-                                o.screenshots = false;
-                            }
-                        },
+                        toggle_chrome,
                         cx,
                     ))
                     .child(toggle_row(
@@ -424,7 +502,7 @@ impl AppView {
         });
 
         // Every control the editor offers once expanded.
-        let count = 3 + usize::from(sites_field) + 4 + 3 + EXTRAS.len();
+        let count = 1 + 3 + usize::from(sites_field) + 4 + 3 + EXTRAS.len();
         let link_text = if show_all {
             "Show fewer options".to_string()
         } else {
@@ -436,6 +514,7 @@ impl AppView {
             .flex_col()
             .gap(px(28.))
             .w_full()
+            .child(categories)
             .child(limits)
             .child(checks)
             .children(more)

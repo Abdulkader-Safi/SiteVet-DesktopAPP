@@ -48,9 +48,14 @@ impl AppView {
                     ),
                 )
             }
+            None if site.is_some_and(|s| s.runs.len() > 1) => {
+                ("SINCE LAST RUN".to_string(), "NOT COMPARED".to_string())
+            }
             None => ("SINCE LAST RUN".to_string(), "FIRST RUN".to_string()),
         };
         let (word, band) = match report.score {
+            // Only measurements ran, or nothing applied to this site.
+            _ if pass + warn + fail == 0 => ("NO CHECKS", p.skip),
             90.. => ("PASS", p.pass),
             50..=89 => ("WARN", p.warn),
             _ => ("FAIL", p.fail),
@@ -72,7 +77,14 @@ impl AppView {
                     .py(px(14.))
                     .border_r_1()
                     .border_color(p.border)
-                    .child(ui::label("OVERALL", &p))
+                    .child(ui::label(
+                        if data::partial_label(&report.options).is_some() {
+                            "PARTIAL"
+                        } else {
+                            "OVERALL"
+                        },
+                        &p,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -559,6 +571,11 @@ impl AppView {
                     .child(
                         card(&p)
                             .child(div().title().child("Categories"))
+                            .children(data::partial_label(&report.options).map(|t| {
+                                div().small().text_color(p.muted).child(format!(
+                                    "A partial audit: {t}. The score counts only what ran."
+                                ))
+                            }))
                             .child(div().flex().flex_col().children(rows)),
                     )
                     .when(!report.skipped_rules.is_empty(), |d| {
@@ -575,10 +592,18 @@ impl AppView {
         let p = cx.pal();
         let mut findings: Vec<_> = report.site.findings.iter().collect();
         findings.sort_by_key(|f| data::status_rank(f.finding.status));
-        let cards = findings
-            .into_iter()
-            .enumerate()
-            .map(|(i, sf)| site_card(i, sf, &p));
+        let (mut cards, mut passed) = (Vec::new(), Vec::new());
+        for (i, sf) in findings.into_iter().enumerate() {
+            let list = match sf.finding.status {
+                Status::Pass => &mut passed,
+                _ => &mut cards,
+            };
+            list.push(site_card(i, sf, &p));
+        }
+        // The agent checklist first: a site with nothing to score shows it nowhere else.
+        let mut metrics: Vec<_> = report.site.metrics.iter().collect();
+        metrics.sort_by_key(|m| m.category != "agentic-browsing");
+        let nothing = report.site.findings.is_empty() && metrics.is_empty();
         div()
             .flex()
             .flex_col()
@@ -596,7 +621,14 @@ impl AppView {
                     .py(px(20.))
                     .gap(px(12.))
                     .children(cards)
-                    .when(report.site.findings.is_empty(), |d| {
+                    .when(!metrics.is_empty(), |d| {
+                        d.child(ui::label("MEASUREMENTS", &p))
+                            .children(metrics.into_iter().map(|m| metric_card(m, &p)))
+                    })
+                    .when(!passed.is_empty(), |d| {
+                        d.child(ui::label("PASSED", &p)).children(passed)
+                    })
+                    .when(nothing, |d| {
                         d.child(
                             div()
                                 .body()
@@ -621,7 +653,11 @@ impl AppView {
                 )
             }
             _ => (
-                "Since the last run".to_string(),
+                site.zip(report.changes.as_ref())
+                    .and_then(|(s, c)| s.run_number(c.baseline.run_id?))
+                    .map_or("Since the last run".to_string(), |n| {
+                        format!("Since run {n}")
+                    }),
                 report.changes.clone(),
                 report
                     .changes
@@ -630,13 +666,15 @@ impl AppView {
                     .zip(site.map(|s| s.latest_run().id)),
             ),
         };
-        let note = site
+        let notes = site
             .zip(runs)
-            .and_then(|(s, (a, b))| s.engine_note(a, b))
+            .map(|(s, (a, b))| self.compare_notes(s, a, b))
+            .unwrap_or_default()
+            .into_iter()
             .map(|n| div().small().text_color(p.muted).child(n));
         let body = match diff {
             None => div().body().text_color(p.muted).child(
-                "This run has nothing to compare with. Turn on \"Compare with the last run\" and audit the site again.",
+                "This run has nothing to compare with. A run is compared with the site's last run of the same categories, when \"Compare with the last run\" is on.",
             ),
             Some(d) => div()
                 .flex()
@@ -652,7 +690,7 @@ impl AppView {
                         .child(ui::kpi_value_unit(d.pages_added.len().to_string(), "pages added", &p))
                         .child(ui::kpi_value_unit(d.pages_removed.len().to_string(), "pages removed", &p)),
                 )
-                .children(note)
+                .children(notes)
                 .child(change_list("fixed", &d.fixed, p.pass, None, &p))
                 .child(change_list("new", &d.new_failures, p.fail, None, &p)),
         };
@@ -878,6 +916,9 @@ fn metric_card(m: &Metric, p: &Palette) -> Div {
                 .text_color(p.text)
                 .child(format!("{v} {}", unit.clone().unwrap_or_default()))
         }
+        MetricBody::Table { rows, .. } if rows.is_empty() => {
+            div().small().text_color(p.muted).child("None found.")
+        }
         MetricBody::Table {
             columns,
             rows,
@@ -889,7 +930,10 @@ fn metric_card(m: &Metric, p: &Palette) -> Div {
                     .flex()
                     .gap(px(12.))
                     .children(cells.into_iter().take(cols).map(move |c| {
-                        let d = div().flex_1().min_w_0().truncate().child(c);
+                        // Sentences wrap. A long URL stays on one line.
+                        let wrap = c.contains(' ');
+                        let d = div().flex_1().min_w_0().child(c);
+                        let d = if wrap { d } else { d.truncate() };
                         if head {
                             d.mono_label().text_color(p.muted)
                         } else {

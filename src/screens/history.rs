@@ -1,6 +1,6 @@
 //! History tab: score by run (gpui-component's LineChart), compare two runs, and the run list.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use gpui_kit::component::chart::LineChart;
@@ -33,6 +33,34 @@ impl AppView {
                 .find(|c| &c.category == cat)
                 .map(|c| c.score),
         }
+    }
+
+    /// The categories a run covered. A run that is not loaded counts as a full one.
+    fn covered(&self, id: RunId) -> Vec<&'static str> {
+        let options = self.reports.get(&id).map(|r| &r.options);
+        options.map_or_else(|| data::coverage(&Default::default()), data::coverage)
+    }
+
+    /// Why two runs may differ on a site nobody touched: other categories, or another sitevet.
+    pub fn compare_notes(&self, site: &data::Site, a: RunId, b: RunId) -> Vec<String> {
+        let part = |id: RunId| {
+            let covered = data::partial_label(&self.reports.get(&id)?.options);
+            Some(format!(
+                "Run {}: {}.",
+                site.run_number(id)?,
+                covered.unwrap_or("all categories".into())
+            ))
+        };
+        let other_categories = (self.covered(a) != self.covered(b))
+            .then(|| part(a).zip(part(b)))
+            .flatten()
+            .map(|(a, b)| {
+                format!("{a} {b} A score counts only the categories that ran, so these two don't compare.")
+            });
+        other_categories
+            .into_iter()
+            .chain(site.engine_note(a, b))
+            .collect()
     }
 
     pub fn render_history(&mut self, cx: &mut Context<Self>) -> Div {
@@ -84,7 +112,11 @@ impl AppView {
                 "CHANGE",
                 None,
                 ui::kpi_value_unit(
-                    data::signed(last.score as i64 - first.score as i64),
+                    if self.covered(first.id) == self.covered(last.id) {
+                        data::signed(last.score as i64 - first.score as i64)
+                    } else {
+                        "—".into()
+                    },
                     "POINTS",
                     &p,
                 ),
@@ -141,13 +173,19 @@ impl AppView {
             .child(self.compare_card(&site, a, b, cx));
 
         // Runs, newest first.
-        let mut prev_score: Option<u8> = None;
+        // The last score per set of categories: a partial run follows on from its own kind.
+        let mut prev_score: HashMap<Vec<&str>, u8> = HashMap::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         for r in runs.iter() {
-            let delta = prev_score.map_or("FIRST".to_string(), |s| {
-                data::signed(r.score as i64 - s as i64)
-            });
-            prev_score = Some(r.score);
+            let delta = prev_score
+                .insert(self.covered(r.id), r.score)
+                .map_or("FIRST".to_string(), |s| {
+                    data::signed(r.score as i64 - s as i64)
+                });
+            let partial = self
+                .reports
+                .get(&r.id)
+                .and_then(|rep| data::partial_label(&rep.options));
             let (tag_bg, tag) = if r.id == b {
                 (Some(p.accent_bg), "B")
             } else if r.id == a {
@@ -212,7 +250,11 @@ impl AppView {
                             .child(ui::micro(
                                 format!("{} · {} PAGES", time::date_time(&r.started_at), r.pages),
                                 p.muted,
-                            )),
+                            ))
+                            .children(
+                                partial
+                                    .map(|t| div().small().text_color(p.muted).truncate().child(t)),
+                            ),
                     )
                     .child(ui::micro(delta, p.muted))
                     .child(
@@ -244,7 +286,8 @@ impl AppView {
             .p(px(16.))
             .child(ui::label(format!("RUN {} TO RUN {}", n(a), n(b)), &p))
             .children(
-                site.engine_note(a, b)
+                self.compare_notes(&site, a, b)
+                    .into_iter()
                     .map(|t| div().small().text_color(p.muted).child(t)),
             )
             .children(
@@ -309,7 +352,15 @@ impl AppView {
 
     fn score_card(&mut self, site: &data::Site, cx: &mut Context<Self>) -> Div {
         let p = cx.pal();
-        let runs: Vec<_> = site
+        // The overall line holds one kind of run: full ones, or the latest run's kind on a site
+        // that never had a full audit. A category's own score compares across all of them.
+        let full = data::coverage(&Default::default());
+        let kind = if site.runs.iter().any(|r| self.covered(r.id) == full) {
+            full
+        } else {
+            self.covered(site.latest_run().id)
+        };
+        let in_range = site
             .runs
             .iter()
             .enumerate()
@@ -317,8 +368,9 @@ impl AppView {
                 Range::All => true,
                 Range::Days30 => time::age_days(&r.started_at) <= 30,
                 Range::Days90 => time::age_days(&r.started_at) <= 90,
-            })
-            .collect();
+            });
+        let (runs, left_out): (Vec<_>, Vec<_>) =
+            in_range.partition(|(_, r)| self.metric.is_some() || self.covered(r.id) == kind);
         let mut points = Vec::new();
         let mut prev: Option<(usize, u8)> = None;
         for (i, r) in &runs {
@@ -354,6 +406,11 @@ impl AppView {
                 )
             }
             _ => "No runs in this range.".into(),
+        };
+        let span = match left_out.len() {
+            0 => span,
+            1 => format!("{span} 1 run of other categories is left out."),
+            n => format!("{span} {n} runs of other categories are left out."),
         };
         // Same 60 to 100 axis as the design unless a score falls below it.
         let low = points.iter().map(|pt| pt.score).fold(60., f64::min);
@@ -441,6 +498,8 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(2.))
                             .child(
                                 div()
@@ -450,7 +509,6 @@ impl AppView {
                             )
                             .child(div().small().text_color(p.muted).child(span)),
                     )
-                    .child(ui::spacer())
                     .child(
                         div()
                             .child(ui::select_box("metric", metric_label, &p).on_mouse_down(

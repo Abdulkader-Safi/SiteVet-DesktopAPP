@@ -21,15 +21,24 @@ impl AppView {
 
         // What the one-site footer and compare line can promise.
         let one_url = self.form.start_url.read(cx).value().to_string();
+        let picks = data::coverage(&self.form.editor.settings.options);
+        // The run count, and whether the last run covered the same categories.
         let known = data::parse_urls(&one_url)
             .first()
             .and_then(|u| self.site_for(u))
-            .map(|s| s.runs.len());
+            .map(|s| (s.runs.len(), data::coverage(&s.latest.options) == picks));
         let compare_desc = if several {
-            "Each site is compared with its own last run, when it has one.".to_string()
+            "Each site is compared with its own last run of the same categories, when it has one."
+                .to_string()
         } else {
             match known {
-                Some(n) => format!("Adds a changes view: fixed and new issues since run {n}."),
+                Some((n, true)) => {
+                    format!("Adds a changes view: fixed and new issues since run {n}.")
+                }
+                Some((_, false)) => {
+                    "Compares with the site's last run of the same categories, when it has one."
+                        .to_string()
+                }
                 None => "Adds a changes view once the site has an earlier run.".to_string(),
             }
         };
@@ -40,8 +49,10 @@ impl AppView {
             self.batch_estimate(cx)
         } else {
             match (known, compare_on) {
-                (Some(n), true) => format!("SAVED AS RUN {} · COMPARED WITH RUN {n}", n + 1),
-                (Some(n), false) => format!("SAVED AS RUN {}", n + 1),
+                (Some((n, true)), true) => {
+                    format!("SAVED AS RUN {} · COMPARED WITH RUN {n}", n + 1)
+                }
+                (Some((n, _)), _) => format!("SAVED AS RUN {}", n + 1),
                 (None, _) => "SAVED AS RUN 1".into(),
             }
         };
@@ -171,7 +182,10 @@ impl AppView {
             .iter()
             .enumerate()
             .map(|(i, url)| {
-                let last = self.site_for(url).map(|s| s.latest.score);
+                let last = self.site_for(url).map(|s| {
+                    let partial = data::partial_label(&s.latest.options).is_some();
+                    (s.latest.score, partial)
+                });
                 div()
                     .flex()
                     .items_center()
@@ -191,8 +205,11 @@ impl AppView {
                             .child(url.clone()),
                     )
                     .map(|d| match last {
-                        Some(score) => d
-                            .child(ui::micro("LAST", p.muted))
+                        Some((score, partial)) => d
+                            .child(ui::micro(
+                                if partial { "LAST · PARTIAL" } else { "LAST" },
+                                p.muted,
+                            ))
                             .child(ui::score_chip(score, &p)),
                         None => d.child(ui::micro("NEW", p.muted)),
                     })

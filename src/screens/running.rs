@@ -528,7 +528,7 @@ impl AppView {
             };
             let score = r.report.as_ref().map(|rep| rep.score);
             let vs = match (r.prev, score) {
-                (Some((runs, last)), Some(s)) => {
+                (Some((runs, Some(last))), Some(s)) => {
                     format!("{} since run {runs}", data::signed(s as i64 - last as i64))
                 }
                 (None, _) if !matches!(r.status, RunStatus::Failed(_)) => "first run".into(),

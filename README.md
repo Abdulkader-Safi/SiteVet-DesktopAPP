@@ -19,10 +19,11 @@ When a newer release is out, the app shows a small card in the bottom-right corn
 ## What works
 
 - New audit for one site, or a list of sites run two (or any number) at a time.
+- Pick the categories an audit runs, by name. Pick none and everything runs. "Pick for AI search" selects the eight that matter to AI search and agents. Accessibility needs Chrome or a PageSpeed key, so picking it turns rendered checks on.
 - Live progress: pages as they finish with their scores, running check counts, elapsed time, and a cancel button. A batch gets its own table with a row per site.
-- The report for each site, in five tabs. Pages lists every page worst first, with its findings and measurements. Overview shows each category's score. Site-wide holds the findings that compare pages (duplicates, orphans). Changes lists what was fixed and what is new since the last run.
+- The report for each site, in five tabs. Pages lists every page worst first, with its findings and measurements. Overview shows each category's score. Site-wide holds the findings that compare pages (duplicates, orphans), the agent checklist (llms.txt, ARD file, WebMCP forms) and other measurements across the site. Changes lists what was fixed and what is new since the last run of the same categories.
 - Finding text can be selected and copied. Copy on a finding puts all of it on the clipboard, with the page URL, ready for a ticket or a chat.
-- History: score by run on a chart, a side-by-side compare of any two runs per category, and the rules fixed or broken between them.
+- History: score by run on a chart, a side-by-side compare of any two runs per category, and the rules fixed or broken between them. A run that left categories out says which ones it covered, and stays off the overall line, because its score counts only what ran. "Run audit again" repeats the latest run's categories; use New audit to pick others.
 - Dark and light themes. The app follows the system until you click the switch in the top bar.
 - Settings (the gear in the top bar) shows the app version and links, and holds the audit defaults: limits, checks and every other option. New audits start from them. A value changed on the new audit form applies to that audit only, and Reset to defaults puts the saved values back. They are kept in `desktop-defaults.toml`, next to the history database.
 - Keyboard: `P` jumps to the site search. On the Pages tab, `C` searches categories and `/` searches pages.
