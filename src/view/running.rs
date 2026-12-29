@@ -8,7 +8,7 @@ use super::components::*;
 use super::theme::TextStyles;
 use crate::model::format::{count, duration_label, host_of, path_of, thousands, time};
 use crate::view_model::Screen;
-use crate::view_model::runs::{LiveRun, LogLevel, RunStatus, Stage, clock};
+use crate::view_model::runs::{LiveRun, LogLevel, RunStatus, Stage};
 
 const STAGES: [Stage; 4] = [Stage::Find, Stage::Render, Stage::Check, Stage::Save];
 
@@ -67,7 +67,15 @@ pub fn screen(ui: &Ui, idx: usize) -> AnyElement {
                 primary("open-report", "Open report", Btn::Small, p)
                     .on_click(ui.on(move |vm, _, cx| vm.open_report(idx, cx))),
             ),
-            RunStatus::Failed(_) => d,
+            RunStatus::Failed(_) => d
+                .child(
+                    secondary("try-again", "Try again", Btn::Small, p)
+                        .on_click(ui.on(move |vm, _, cx| vm.retry(idx, cx))),
+                )
+                .child(
+                    secondary("change-address", "Change address", Btn::Small, p)
+                        .on_click(ui.on(move |vm, window, cx| vm.change_address(idx, window, cx))),
+                ),
             RunStatus::Cancelled => d.child(
                 secondary("run-again", "Run again", Btn::Small, p)
                     .on_click(ui.on(move |vm, _, cx| vm.retry(idx, cx))),
@@ -84,7 +92,7 @@ pub fn screen(ui: &Ui, idx: usize) -> AnyElement {
                 .gap(px(24.))
                 .child(status_line(run, ui))
                 .child(stages(run, ui))
-                .children(notice(run, idx, ui))
+                .children(notice(run, ui))
                 .child(
                     div()
                         .flex()
@@ -92,7 +100,7 @@ pub fn screen(ui: &Ui, idx: usize) -> AnyElement {
                         .min_h_0()
                         .gap(px(24.))
                         .child(activity(run, idx, ui))
-                        .child(found(run, ui).flex_none().w(px(376.)).self_start()),
+                        .child(found(run, ui).w(px(376.)).min_w(px(280.)).self_start()),
                 ),
         )
         .into_any_element()
@@ -158,6 +166,13 @@ fn done_line(run: &LiveRun) -> String {
     format!("Done. Score {}{moved}", r.score)
 }
 
+fn took(what: String, ms: Option<u64>) -> String {
+    match ms {
+        Some(ms) => format!("{what} in {}", duration_label(ms)),
+        None => what,
+    }
+}
+
 fn stages(run: &LiveRun, ui: &Ui) -> Div {
     let p = &ui.p;
     let now = run.stage();
@@ -183,13 +198,13 @@ fn stages(run: &LiveRun, ui: &Ui) -> Div {
         ][i];
         let detail = match s {
             _ if ended && !done && !current => "Not started".to_string(),
-            _ if ended && current => "Stopped here".into(),
+            _ if ended && current && s == Stage::Find => {
+                format!("{} found", count(run.fetched.len(), "page"))
+            }
+            _ if ended && current => format!("Stopped at {at} of {total}"),
             Stage::Find if done => {
                 let pages = count(run.fetched.len(), "page");
-                match run.crawl_ms {
-                    Some(ms) => format!("{pages} in {}", duration_label(ms)),
-                    None => pages,
-                }
+                took(pages, run.crawl_ms)
             }
             Stage::Find if current => format!(
                 "{}, {} at a time",
@@ -199,12 +214,16 @@ fn stages(run: &LiveRun, ui: &Ui) -> Div {
             Stage::Find => "Waiting for a free slot".into(),
             Stage::Render if !renders => "Off for this audit".into(),
             Stage::Render if done => match run.rendered {
-                Some((n, _)) => format!("{} rendered", count(n as usize, "page")),
+                Some((n, _)) => took(count(n as usize, "page"), run.render_ms),
                 None => "Nothing to render".into(),
             },
             Stage::Render if current => format!("{at} of {total} done"),
             Stage::Render => "Starts when all pages are found".into(),
-            Stage::Check if done => count(run.completed.len(), "page"),
+            Stage::Check if done => took(
+                count(run.completed.len(), "page"),
+                run.checks_from
+                    .map(|from| run.elapsed_ms.saturating_sub(from)),
+            ),
             Stage::Check if current => format!("{at} of {total} done"),
             Stage::Check if renders => "Starts after rendering".into(),
             Stage::Check => "Starts when all pages are found".into(),
@@ -222,7 +241,13 @@ fn stages(run: &LiveRun, ui: &Ui) -> Div {
             .child(
                 row()
                     .gap(px(8.))
-                    .child(text((i + 1).to_string(), color).mono())
+                    .child(
+                        text(
+                            (i + 1).to_string(),
+                            if done || current { color } else { p.muted },
+                        )
+                        .mono(),
+                    )
                     .child(
                         text(name, if done || current { p.text } else { p.muted })
                             .body_medium()
@@ -235,20 +260,10 @@ fn stages(run: &LiveRun, ui: &Ui) -> Div {
     div().flex().flex_none().gap(px(12.)).children(steps)
 }
 
-fn notice(run: &LiveRun, idx: usize, ui: &Ui) -> Option<Div> {
+fn notice(run: &LiveRun, ui: &Ui) -> Option<Div> {
     let p = &ui.p;
     match &run.status {
-        RunStatus::Failed(why) => Some(
-            banner(p.fail, why.clone(), fail_hint(why), p)
-                .child(
-                    secondary("try-again", "Try again", Btn::Small, p)
-                        .on_click(ui.on(move |vm, _, cx| vm.retry(idx, cx))),
-                )
-                .child(
-                    secondary("change-address", "Change address", Btn::Small, p)
-                        .on_click(ui.on(move |vm, window, cx| vm.change_address(idx, window, cx))),
-                ),
-        ),
+        RunStatus::Failed(why) => Some(banner(p.fail, why.clone(), fail_hint(why), p)),
         RunStatus::Cancelled => Some(banner(
             p.warn,
             "Nothing was saved",
@@ -289,6 +304,8 @@ enum Line {
 fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
     let (vm, p) = (ui.vm, ui.p);
     let finding = run.completed.is_empty();
+    // A run that stopped before any page has only its log to show.
+    let show_log = vm.run_log || (!run.active() && run.fetched.is_empty());
     let pages = if finding {
         run.fetched.len()
     } else {
@@ -309,10 +326,10 @@ fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
     // Newest first, and only the rows on screen are built.
     // ponytail: copies every line on each repaint, at most 10,000 pages four times a second.
     // Hand the list an index into the view model if that ever shows.
-    let lines: Vec<Line> = if vm.run_log {
+    let lines: Vec<Line> = if show_log {
         let log = run.log.iter().rev();
         log.map(|l| Line::Log {
-            at: clock(l.at_ms),
+            at: l.at.clone(),
             level: l.level,
             text: l.text.clone(),
         })
@@ -338,9 +355,9 @@ fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
             .collect()
     } else {
         let done = run.completed.iter().rev();
-        done.map(|(url, score)| Line::Page {
+        done.map(|(url, score, found)| Line::Page {
             url: url.clone(),
-            detail: String::new(),
+            detail: found.label(),
             score: Some(*score),
         })
         .collect()
@@ -348,27 +365,23 @@ fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
     let now = run
         .checking
         .last()
-        .filter(|_| !vm.run_log && run.status == RunStatus::Running);
+        .filter(|_| !show_log && run.status == RunStatus::Running);
     let more = run.checking.len().saturating_sub(1);
-    let height = if vm.run_log { 32. } else { 44. };
+    let height = if show_log { 32. } else { 64. };
     let none = lines.is_empty();
     let list = uniform_list(
-        ("activity", vm.run_log as usize),
+        ("activity", show_log as usize),
         lines.len(),
         move |range, _, _| {
             range
                 .map(|i| {
-                    let row = line(&p).gap(px(12.)).h(px(height)).px(px(16.));
+                    let row = line(&p).w_full().gap(px(12.)).h(px(height)).px(px(16.));
                     match lines[i].clone() {
                         Line::Page { url, detail, score } => row
-                            .child(
-                                text(path_of(&url), p.text)
-                                    .mono()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate(),
-                            )
-                            .child(small(detail, p.muted))
+                            .child(two_lines(
+                                text(path_of(&url), p.text).mono(),
+                                small(detail, p.muted),
+                            ))
                             .children(score.map(|s| score_chip(s, &p))),
                         Line::Log { at, level, text: t } => {
                             let color = match level {
@@ -384,7 +397,7 @@ fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
                 .collect::<Vec<_>>()
         },
     );
-    panel(&p)
+    col()
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -394,18 +407,17 @@ fn activity(run: &LiveRun, idx: usize, ui: &Ui) -> Div {
                 .role(Role::TabList)
                 .flex_none()
                 .gap(px(24.))
-                .px(px(16.))
                 .border_b_1()
                 .border_color(p.border)
                 .children(tabs.map(|(name, log, n)| {
-                    tab(name, Some(n), vm.run_log == log, &p).on_click(ui.on(move |vm, _, cx| {
+                    tab(name, Some(n), show_log == log, &p).on_click(ui.on(move |vm, _, cx| {
                         vm.run_log = log;
                         cx.notify();
                     }))
                 }))
                 .child(rest())
                 .child(small("Newest first", p.muted))
-                .when(vm.run_log, |d| {
+                .when(show_log, |d| {
                     // The log can be long, so it is put together on the click.
                     d.child(
                         secondary("copy-log", "Copy log", Btn::Small, &p).on_click(ui.on(

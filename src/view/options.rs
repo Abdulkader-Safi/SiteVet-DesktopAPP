@@ -193,12 +193,14 @@ fn picks(ui: &Ui, which: Which, ed: &OptionsEditor) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap(px(16.))
                 .children(cards.map(|(kind, name, about)| {
                     let on = ed.picks == kind;
                     press(name, Role::RadioButton, name, p)
                         .aria_toggled(on.into())
                         .flex_1()
+                        .min_w(px(148.))
                         .items_start()
                         .gap(px(12.))
                         .p(px(16.))

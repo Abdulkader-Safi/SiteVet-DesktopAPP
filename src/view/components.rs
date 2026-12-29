@@ -26,6 +26,12 @@ pub fn rest() -> Div {
     div().flex_1().min_w_0()
 }
 
+/// Takes the rest of a wrapping row. What follows moves to the next line before this gets
+/// too narrow to read.
+pub fn rest_wrapping() -> Div {
+    div().flex_1().min_w(px(200.))
+}
+
 pub fn text(t: impl Into<SharedString>, color: Hsla) -> Div {
     div().text_color(color).child(t.into())
 }
@@ -353,15 +359,18 @@ pub fn panel(p: &Palette) -> Div {
 
 pub fn card_head(title: impl Into<SharedString>, sub: impl Into<SharedString>, p: &Palette) -> Div {
     let sub = sub.into();
-    row().gap(px(12.)).p(px(16.)).child(
+    row().flex_wrap().gap(px(12.)).p(px(16.)).child(
         col()
             .flex_1()
-            .min_w_0()
+            .min_w(px(160.))
             .gap(px(4.))
             .child(text(title, p.text).title())
             .when(!sub.is_empty(), |d| d.child(small(sub, p.muted))),
     )
 }
+
+/// The narrowest a main column gets before the one beside it narrows.
+pub const MAIN_MIN: f32 = 470.;
 
 /// The padded part of a card that holds plain lines.
 pub fn lines() -> Div {
@@ -535,15 +544,15 @@ pub fn content(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap(px(24.))
 }
 
-/// Main column with a 376px column beside it.
+/// Main column with a 376px column beside it, which narrows in a small window.
 pub fn columns(main: Div, side: Div) -> Div {
     div()
         .flex()
         .flex_none()
         .items_start()
         .gap(px(24.))
-        .child(main.flex_1().min_w_0())
-        .child(side.w(px(376.)).flex_none())
+        .child(main.flex_1().min_w(px(MAIN_MIN)))
+        .child(side.w(px(376.)).min_w(px(280.)))
 }
 
 /// "Press to copy" text goes to the clipboard.

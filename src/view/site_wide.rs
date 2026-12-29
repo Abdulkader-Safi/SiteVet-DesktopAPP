@@ -2,13 +2,14 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use sitevet::{AuditReport, Metric, Status};
+use sitevet::{AuditReport, Metric, MetricBody, Status};
 
 use super::components::*;
 use super::pages::passed_row;
+use super::theme::{Palette, TextStyles};
 use super::{Ui, finding, measurements};
 use crate::model::format::count;
-use crate::model::report::{is_table, status_rank};
+use crate::model::report::{cell_text, is_table, status_rank};
 use crate::view_model::report::SiteFilter;
 
 /// Tables short enough for the side column. Everything else needs the width.
@@ -20,6 +21,38 @@ const SHORT: [&str; 5] = [
     "site/sitemap-not-crawlable",
 ];
 
+/// A section title with its line beside it.
+fn head(title: &'static str, sub: impl Into<SharedString>, p: &Palette) -> Div {
+    row()
+        .gap(px(8.))
+        .child(text(title, p.text).h2())
+        .child(small(sub, p.muted))
+}
+
+/// The run's site metrics. The agent checklist takes in the "2 of 3" value as its line, and
+/// drops its details, which the side column has no room for and Overview shows in full.
+fn site_metrics(r: &AuditReport) -> Vec<Metric> {
+    let list = "agentic-browsing/checklist";
+    let score = "agentic-browsing/checks-passed";
+    let has_list = r.site.metrics.iter().any(|m| m.id == list);
+    let passed = r.site.metrics.iter().find(|m| m.id == score);
+    let mut out: Vec<Metric> = r.site.metrics.clone();
+    out.retain(|m| m.id != score || !has_list);
+    for m in out.iter_mut().filter(|m| m.id == list) {
+        if let MetricBody::Table { columns, rows, .. } = &mut m.body {
+            columns.truncate(2);
+            rows.iter_mut().for_each(|r| r.truncate(2));
+        }
+        if let Some(MetricBody::Value { value: Some(v), .. }) = passed.map(|p| &p.body) {
+            m.note = Some(format!(
+                "{} passed. Checks that do not apply are left out.",
+                cell_text(v)
+            ));
+        }
+    }
+    out
+}
+
 pub fn tab(ui: &Ui, r: &AuditReport) -> AnyElement {
     let (vm, p) = (ui.vm, &ui.p);
     let (mut to_fix, passed): (Vec<_>, Vec<_>) = r
@@ -28,7 +61,7 @@ pub fn tab(ui: &Ui, r: &AuditReport) -> AnyElement {
         .iter()
         .partition(|f| f.finding.status != Status::Pass);
     to_fix.sort_by_key(|f| status_rank(f.finding.status));
-    let metrics: Vec<&Metric> = r.site.metrics.iter().collect();
+    let metrics = site_metrics(r);
     if to_fix.is_empty() && passed.is_empty() && metrics.is_empty() {
         return empty(
             "No site-wide checks in this run",
@@ -63,7 +96,7 @@ pub fn tab(ui: &Ui, r: &AuditReport) -> AnyElement {
             d.child(
                 col()
                     .gap(px(12.))
-                    .child(heading(
+                    .child(head(
                         "To fix",
                         "Findings about how pages fit together. They are on the Issues tab too.",
                         p,
@@ -101,7 +134,7 @@ pub fn tab(ui: &Ui, r: &AuditReport) -> AnyElement {
             d.child(
                 col()
                     .gap(px(12.))
-                    .child(heading(
+                    .child(head(
                         "Measurements",
                         "Numbers about the whole site. They never change the score.",
                         p,
@@ -116,7 +149,7 @@ pub fn tab(ui: &Ui, r: &AuditReport) -> AnyElement {
             d.child(
                 col()
                     .gap(px(12.))
-                    .child(heading("Passed", count(passed.len(), "site-wide check"), p))
+                    .child(head("Passed", count(passed.len(), "site-wide check"), p))
                     .when(!passed.is_empty(), |d| {
                         d.child(panel(p).children(passed.iter().map(|f| passed_row(&f.finding, p))))
                     }),

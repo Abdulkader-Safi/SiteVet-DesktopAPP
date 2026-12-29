@@ -20,10 +20,11 @@ pub fn card(id: impl Into<ElementId>, f: &Finding, url: &str, p: &Palette) -> St
         .p(px(16.))
         .child(
             row()
+                .flex_wrap()
                 .gap(px(12.))
                 .child(badge(f.status, p))
                 .child(
-                    rest()
+                    rest_wrapping()
                         .title()
                         .text_color(p.text)
                         .child(SelectableText::new("title", f.title.clone())),

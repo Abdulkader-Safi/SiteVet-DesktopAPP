@@ -81,7 +81,16 @@ fn stats(ui: &Ui, site: &Site) -> Div {
             p.text,
         ),
         (first.score.to_string(), "First, run 1".into(), p.text),
-        (change, "Change in points".into(), p.text),
+        (
+            change,
+            "Change in points".into(),
+            match last.score as i64 - first.score as i64 {
+                _ if !like => p.text,
+                0 => p.text,
+                1.. => p.pass,
+                _ => p.fail,
+            },
+        ),
         (
             site.runs.len().to_string(),
             match days {
@@ -97,21 +106,18 @@ fn stats(ui: &Ui, site: &Site) -> Div {
         ),
         (known(new), "New since run 1".into(), some(new, p.fail)),
     ];
-    panel(p).flex_row().children(
-        cells
-            .into_iter()
-            .enumerate()
-            .map(|(i, (value, name, color))| {
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .p(px(16.))
-                    .when(i > 0, |d| d.border_l_1().border_color(p.border))
-                    .child(text(value, color).h2())
-                    .child(small(name, p.muted))
-            }),
-    )
+    panel(p)
+        .flex_row()
+        .flex_wrap()
+        .children(cells.into_iter().map(|(value, name, color)| {
+            col()
+                .flex_1()
+                .min_w(px(116.))
+                .gap(px(2.))
+                .p(px(16.))
+                .child(text(value, color).h2())
+                .child(small(name, p.muted))
+        }))
 }
 
 struct Point {
@@ -187,7 +193,7 @@ fn score_card(ui: &Ui, site: &Site) -> Div {
     let name = vm
         .metric
         .as_deref()
-        .map_or("Overall score".to_string(), category_name);
+        .map_or("Overall".to_string(), category_name);
     let title = match &vm.metric {
         Some(c) => format!("{} score by run", category_name(c)),
         None => "Score by run".into(),
@@ -291,6 +297,7 @@ fn chart(points: Vec<Point>, p: &Palette) -> Div {
         .map(|(i, p)| (x(i), y(p.score as f32)))
         .collect();
     let stroke = p.accent_text;
+    let hair = p.border_strong;
     // Labels that would run into each other leave some out, never the last.
     let every = n.div_ceil(10);
     let labelled = move |i: usize| (n - 1 - i).is_multiple_of(every);
@@ -332,12 +339,18 @@ fn chart(points: Vec<Point>, p: &Palette) -> Div {
                 .h(px(1.))
                 .bg(p.pass),
         )
-        .child(
-            small("Good, 90 and up", p.pass)
+        .child({
+            // On the side of the line the first runs are not on, clear of the first score.
+            let above = at.iter().take(2).all(|(_, fy)| *fy >= y(GOOD));
+            let label = small("Good, 90 and up", p.pass)
                 .absolute()
-                .right_0()
-                .bottom(px(2.)),
-        );
+                .left(px(if at[0].1 < y(GOOD - 6.) { 64. } else { 8. }));
+            if above {
+                label.bottom(px(2.))
+            } else {
+                label.top(px(4.))
+            }
+        });
     let line_at = at.clone();
     let line = canvas(
         |_, _, _| (),
@@ -384,28 +397,44 @@ fn chart(points: Vec<Point>, p: &Palette) -> Div {
             let show = labelled(i);
             let label = pt.tip.join(", ");
             let (tip, score) = (pt.tip, pt.score);
+            let group = SharedString::from(format!("point-{i}"));
+            // The whole height answers to the mouse, and shows a line down to the run's date.
             div()
                 .id(("point", i))
+                .group(group.clone())
                 .role(Role::Image)
                 .aria_label(format!("{label}, score {score}"))
                 .absolute()
                 .left(relative(fx))
-                .top(relative(fy))
-                .size(px(24.))
+                .top_0()
+                .h_full()
+                .w(px(24.))
                 .ml(px(-12.))
-                .mt(px(-12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(marker(stroke, 8.))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .top_0()
+                        .h_full()
+                        .w(px(1.))
+                        .group_hover(group, move |s| s.bg(hair)),
+                )
+                .child(
+                    marker(stroke, 8.)
+                        .absolute()
+                        .left(px(8.))
+                        .top(relative(fy))
+                        .mt(px(-4.)),
+                )
                 .when(show, |d| {
                     d.child(
                         text(score.to_string(), p.text)
                             .mono_small()
                             .absolute()
-                            .top(px(-10.))
-                            .left_0()
-                            .w_full()
+                            .top(relative(fy))
+                            .mt(px(-22.))
+                            .left(px(-8.))
+                            .w(px(40.))
                             .text_center(),
                     )
                 })
@@ -419,14 +448,22 @@ fn chart(points: Vec<Point>, p: &Palette) -> Div {
         div()
             .absolute()
             .left(px(68.))
-            .right(px(48.))
+            .right(px(16.))
             .top(px(24.))
             .bottom(px(56.))
             .children(grid)
             .child(good)
-            .child(line)
-            .children(dates)
-            .children(markers),
+            .child(
+                div()
+                    .absolute()
+                    .left(px(40.))
+                    .right(px(40.))
+                    .top_0()
+                    .bottom_0()
+                    .child(line)
+                    .children(dates)
+                    .children(markers),
+            ),
     )
 }
 
@@ -702,29 +739,18 @@ fn between_card(ui: &Ui, site: &Site) -> Option<Div> {
     let (a, b) = vm.compared().filter(|(a, b)| a != b)?;
     let diff = vm.diff(a, b)?;
     let number = |id| site.run_number(id).unwrap_or(0);
-    let list = |word: &'static str, list: &[FindingRef], color: Hsla| {
-        let rows = by_rule(list);
-        let more = rows.len().saturating_sub(3);
-        col()
-            .pt(px(8.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .py(px(4.))
-                    .child(marker(if list.is_empty() { p.skip } else { color }, 8.))
-                    .child(text(format!("{} {word}", list.len()), p.text).body_medium()),
-            )
-            .children(rows.iter().take(3).map(|(f, n)| {
-                line(p)
-                    .gap(px(12.))
-                    .py(px(8.))
-                    .child(small(f.title.clone(), p.text).flex_1().min_w_0().truncate())
-                    .child(small(count(*n, "page"), p.muted).flex_none())
-            }))
-            .when(more > 0, |d| {
-                d.child(small(format!("and {more} more"), p.muted).py(px(8.)))
+    // The issues that moved on the most pages, fixed or new.
+    let mut rows: Vec<(FindingRef, usize, &str)> =
+        [(&diff.fixed, "fixed"), (&diff.new_failures, "new")]
+            .into_iter()
+            .flat_map(|(list, word)| {
+                by_rule(list)
+                    .into_iter()
+                    .map(move |(f, n)| (f.clone(), n, word))
             })
-    };
+            .collect();
+    rows.sort_by_key(|(_, n, _)| std::cmp::Reverse(*n));
+    let raised = p.bg_raised;
     Some(
         panel(p)
             .child(
@@ -739,14 +765,31 @@ fn between_card(ui: &Ui, site: &Site) -> Option<Div> {
                 )
                 .pb(px(4.))
                 .child(
-                    link("see-all-changes", "See all", p)
+                    secondary("see-all-changes", "See all", Btn::Small, p)
                         .on_click(ui.on(move |vm, _, cx| vm.show_changes_between(a, b, cx))),
                 ),
             )
             .child(
-                lines()
-                    .child(list("fixed", &diff.fixed, p.pass))
-                    .child(list("new", &diff.new_failures, p.fail)),
+                lines().children(
+                    rows.into_iter()
+                        .take(3)
+                        .enumerate()
+                        .map(|(ix, (f, n, word))| {
+                            press(("moved", ix), Role::Link, f.title.clone(), p)
+                                .gap(px(12.))
+                                .h(px(62.))
+                                .border_b_1()
+                                .border_color(p.border)
+                                .hover(move |s| s.bg(raised))
+                                .child(two_lines(
+                                    text(f.title.clone(), p.text).body_medium(),
+                                    text(f.rule_id.clone(), p.muted).mono_small(),
+                                ))
+                                .child(small(format!("{n} {word}"), p.muted))
+                                .child(icon("chevron-right", 16., p.muted))
+                                .on_click(ui.on(move |vm, _, cx| vm.show_changes_between(a, b, cx)))
+                        }),
+                ),
             ),
     )
 }

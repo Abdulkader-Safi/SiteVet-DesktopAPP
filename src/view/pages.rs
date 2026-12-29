@@ -112,12 +112,13 @@ pub fn tab(ui: &Ui, r: &AuditReport, issues: &[Issue]) -> AnyElement {
     let tools = col()
         .child(
             row()
+                .flex_wrap()
                 .gap(px(4.))
                 .children(filters.map(|(name, f)| {
                     filter(name, name, Some(taken(f)), vm.page_filter == f, p)
                         .on_click(ui.on(move |vm, _, cx| vm.set_page_filter(f, cx)))
                 }))
-                .child(select(Menu::PageSort, sort, ui).flex_1().min_w_0()),
+                .child(select(Menu::PageSort, sort, ui).flex_1().min_w(px(100.))),
         )
         .child(
             row()
@@ -290,6 +291,7 @@ fn detail(ui: &Ui, page: &PageResult, issues: &[Issue]) -> AnyElement {
     let url = page.url.clone();
     let head = row()
         .flex_none()
+        .flex_wrap()
         .gap(px(12.))
         .child(if dead {
             no_score(p)
@@ -297,7 +299,7 @@ fn detail(ui: &Ui, page: &PageResult, issues: &[Issue]) -> AnyElement {
             score_chip(page.score, p)
         })
         .child(
-            rest()
+            rest_wrapping()
                 .h2()
                 .text_color(p.text)
                 .child(SelectableText::new("path", path_of(&page.url))),

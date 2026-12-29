@@ -9,17 +9,24 @@ use super::components::*;
 use super::theme::{Palette, TextStyles};
 use crate::model::format::{count, path_of, signed, time};
 use crate::model::history::Site;
+use crate::model::report::status_rank;
 use crate::view_model::Tab;
 
-/// The same issue on several pages is one row.
+/// The same issue on several pages is one row. Failures first, then the most pages.
 pub fn by_rule(list: &[FindingRef]) -> Vec<(&FindingRef, usize)> {
     let mut rows: Vec<(&FindingRef, usize)> = Vec::new();
     for f in list {
         match rows.iter_mut().find(|(r, _)| r.rule_id == f.rule_id) {
-            Some((_, n)) => *n += 1,
+            Some((worst, n)) => {
+                *n += 1;
+                if status_rank(f.status) < status_rank(worst.status) {
+                    *worst = f;
+                }
+            }
             None => rows.push((f, 1)),
         }
     }
+    rows.sort_by_key(|(f, n)| (status_rank(f.status), std::cmp::Reverse(*n)));
     rows
 }
 
@@ -122,19 +129,26 @@ fn score_card(ui: &Ui, diff: &ReportDiff, dates: String, p: &Palette) -> Div {
     };
     let before = diff.baseline.score as i16;
     panel(p)
-        .child(card_head("Score change", "", p).pb(px(8.)))
+        .gap(px(12.))
+        .p(px(16.))
         .child(
-            col()
-                .gap(px(8.))
-                .px(px(16.))
-                .pb(px(16.))
+            row()
+                .gap(px(16.))
                 .child(text(signed(change as i64), color).score_xl())
-                .child(text(format!("{before} to {}", before + change), p.text).body_medium())
-                .child(small(dates, p.muted))
                 .child(
-                    link("other-runs", "Compare other runs", p)
-                        .on_click(ui.on(|vm, _, cx| vm.set_tab(Tab::History, cx))),
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .child(text(format!("{before} to {}", before + change), p.text).title())
+                        .child(small(dates, p.muted)),
                 ),
+        )
+        .child(
+            div().flex().child(
+                secondary("other-runs", "Compare other runs", Btn::Small, p)
+                    .on_click(ui.on(|vm, _, cx| vm.set_tab(Tab::History, cx))),
+            ),
         )
 }
 
@@ -224,7 +238,6 @@ fn list_card(ui: &Ui, word: &'static str, list: &[FindingRef], color: Hsla, sub:
                         .border_b_1()
                         .border_color(p.border)
                         .hover(move |s| s.bg(raised))
-                        .child(badge(f.status, p))
                         .child(two_lines(
                             text(f.title.clone(), p.text).body_medium(),
                             text(f.rule_id.clone(), p.muted).mono_small(),

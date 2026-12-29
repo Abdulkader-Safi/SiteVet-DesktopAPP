@@ -83,11 +83,22 @@ pub fn table_card(scope: &str, m: &Metric, ui: &Ui) -> Div {
     let hidden = rows.len() - shown;
     // The engine keeps the first 100 rows of a long table.
     let cut = (*total as usize).saturating_sub(rows.len());
+    let is_number = |i: &usize| {
+        rows.iter().all(|r| {
+            r.get(*i)
+                .is_some_and(|c| cell_text(c).parse::<f64>().is_ok())
+        })
+    };
+    let numbers: Vec<usize> = (1..columns.len())
+        .filter(|i| !rows.is_empty() && is_number(i))
+        .collect();
     let cell = |i: usize, t: String| {
         // The first column is what the row is about, so it gets the room.
         let d = div().min_w_0().truncate().child(t);
         if i == 0 {
             d.flex_grow(2.).flex_basis(px(0.))
+        } else if numbers.contains(&i) {
+            d.flex_none().w(px(76.)).text_right()
         } else {
             d.flex_1()
         }
@@ -108,52 +119,50 @@ pub fn table_card(scope: &str, m: &Metric, ui: &Ui) -> Div {
                 )
                 .children(m.note.clone().map(|n| small(n, p.muted))),
         )
-        .map(|d| {
-            if rows.is_empty() {
-                return d.child(small("None found.", p.muted).px(px(16.)).pb(px(16.)));
-            }
-            d.child(
-                lines()
-                    .child(
-                        line(p)
-                            .gap(px(12.))
-                            .h(px(32.))
-                            .small_medium()
-                            .text_color(p.muted)
-                            .children(columns.iter().enumerate().map(|(i, c)| cell(i, c.clone()))),
+        .child(
+            lines()
+                .child(
+                    line(p)
+                        .gap(px(12.))
+                        .h(px(32.))
+                        .small_medium()
+                        .text_color(p.muted)
+                        .children(columns.iter().enumerate().map(|(i, c)| cell(i, c.clone()))),
+                )
+                .when(rows.is_empty(), |d| {
+                    d.child(small("None found.", p.muted).py(px(8.)))
+                })
+                .children(rows[..shown].iter().map(|r| {
+                    line(p).gap(px(12.)).h(px(32.)).text_color(p.text).children(
+                        r.iter().enumerate().map(|(i, c)| {
+                            let c = cell(i, cell_text(c));
+                            if i == 0 { c.mono() } else { c.small() }
+                        }),
                     )
-                    .children(rows[..shown].iter().map(|r| {
-                        line(p).gap(px(12.)).h(px(32.)).text_color(p.text).children(
-                            r.iter().enumerate().map(|(i, c)| {
-                                let c = cell(i, cell_text(c));
-                                if i == 0 { c.mono() } else { c.small() }
-                            }),
+                }))
+                .when(hidden > 0 || (all && rows.len() > ROWS), |d| {
+                    let label = if all {
+                        "Show fewer".into()
+                    } else {
+                        format!("Show {hidden} more")
+                    };
+                    let id = SharedString::from(name.clone());
+                    d.child(
+                        link(id, label, p)
+                            .h(px(36.))
+                            .on_click(ui.on(move |vm, _, cx| vm.toggle_open(&name, cx))),
+                    )
+                })
+                .when(cut > 0 && hidden == 0, |d| {
+                    d.child(
+                        small(
+                            format!("The report keeps {} of {total} rows.", rows.len()),
+                            p.muted,
                         )
-                    }))
-                    .when(hidden > 0 || (all && rows.len() > ROWS), |d| {
-                        let label = if all {
-                            "Show fewer".into()
-                        } else {
-                            format!("Show {hidden} more")
-                        };
-                        let id = SharedString::from(name.clone());
-                        d.child(
-                            link(id, label, p)
-                                .h(px(36.))
-                                .on_click(ui.on(move |vm, _, cx| vm.toggle_open(&name, cx))),
-                        )
-                    })
-                    .when(cut > 0 && hidden == 0, |d| {
-                        d.child(
-                            small(
-                                format!("The report keeps {} of {total} rows.", rows.len()),
-                                p.muted,
-                            )
-                            .py(px(8.)),
-                        )
-                    }),
-            )
-        })
+                        .py(px(8.)),
+                    )
+                }),
+        )
 }
 
 /// Values in cards by category, then a card for each table.

@@ -71,10 +71,19 @@ fn save_card(ui: &Ui) -> Div {
                 "Save defaults"
             };
             d.child(
-                primary("save-defaults", save, Btn::Large, p)
-                    .w_full()
-                    .when(problems > 0, |d| d.opacity(0.5))
-                    .on_click(ui.on(|vm, window, cx| vm.save_settings(window, cx))),
+                row()
+                    .gap(px(8.))
+                    .child(
+                        primary("save-defaults", save, Btn::Medium, p)
+                            .flex_1()
+                            .when(problems > 0, |d| d.opacity(0.5))
+                            .on_click(ui.on(|vm, window, cx| vm.save_settings(window, cx))),
+                    )
+                    .child(
+                        secondary("discard", "Discard", Btn::Medium, p)
+                            .flex_1()
+                            .on_click(ui.on(|vm, window, cx| vm.open_settings(window, cx))),
+                    ),
             )
             .when(problems > 0, |d| {
                 d.child(small(
@@ -82,11 +91,6 @@ fn save_card(ui: &Ui) -> Div {
                     p.muted,
                 ))
             })
-            .child(
-                secondary("discard", "Discard", Btn::Medium, p)
-                    .w_full()
-                    .on_click(ui.on(|vm, window, cx| vm.open_settings(window, cx))),
-            )
         })
         .child(
             div().flex().child(
@@ -105,7 +109,7 @@ fn about(ui: &Ui) -> Div {
     ];
     panel(p)
         .child(card_head(
-            "About SiteVet",
+            "About",
             "Runs are kept in the same history as the sitevet command line, on this computer.",
             p,
         ))

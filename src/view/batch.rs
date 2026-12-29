@@ -141,13 +141,13 @@ pub fn screen(ui: &Ui) -> AnyElement {
                     col()
                         .flex_none()
                         .gap(px(12.))
-                        .child(heading(title, line, p))
-                        .child(bar(
-                            progress,
-                            if over { p.pass } else { p.accent_text },
-                            6.,
-                            p,
-                        )),
+                        .child(
+                            row()
+                                .gap(px(12.))
+                                .child(text(title, p.text).h2().flex_1())
+                                .child(small(line, p.muted)),
+                        )
+                        .child(bar(progress, p.accent_text, 6., p)),
                 )
                 .children(group("Needs you", needs, p.fail))
                 .children(group("Running", running, p.text))
@@ -195,16 +195,12 @@ fn queue_row(ui: &Ui, idx: usize) -> Stateful<Div> {
             )
         }
         RunStatus::Done => (
-            format!(
-                "{}, {}",
-                count(r.completed.len(), "page"),
-                Counts {
-                    fail: r.fail as usize,
-                    warn: r.warn as usize,
-                    ..Default::default()
-                }
-                .label()
-            ),
+            Counts {
+                fail: r.fail as usize,
+                warn: r.warn as usize,
+                ..Default::default()
+            }
+            .label(),
             p.muted,
         ),
         _ => (last(), p.muted),
@@ -222,6 +218,7 @@ fn queue_row(ui: &Ui, idx: usize) -> Stateful<Div> {
     let pages = match &r.status {
         RunStatus::Running if r.stage() == Stage::Find => format!("{at} so far"),
         RunStatus::Running => format!("{at} of {total}"),
+        RunStatus::Done => count(r.completed.len(), "page"),
         _ => String::new(),
     };
     let score = r.report.as_ref().filter(|_| r.status == RunStatus::Done);
@@ -237,14 +234,14 @@ fn queue_row(ui: &Ui, idx: usize) -> Stateful<Div> {
     let small_button =
         |id: &'static str, name: &'static str| secondary((id, idx), name, Btn::Small, p);
     let action = match &r.status {
-        RunStatus::Failed(_) | RunStatus::Cancelled => small_button("retry", "Try again")
+        RunStatus::Failed(_) | RunStatus::Cancelled => small_button("retry", "Retry")
             .on_click(ui.inside(move |vm, _, cx| vm.retry(idx, cx)))
             .into_any_element(),
         RunStatus::Queued => small_button("remove", "Remove")
             .on_click(ui.inside(move |vm, _, cx| vm.remove_queued(idx, cx)))
             .into_any_element(),
-        RunStatus::Running => small_button("cancel", "Cancel")
-            .on_click(ui.inside(move |vm, _, cx| vm.cancel(idx, cx)))
+        RunStatus::Running => small_button("watch", "Watch")
+            .on_click(ui.inside(move |vm, _, cx| vm.go(Screen::Running(idx), cx)))
             .into_any_element(),
         RunStatus::Saving => div().into_any_element(),
         RunStatus::Done => small_button("report", "Open report")
@@ -277,14 +274,7 @@ fn queue_row(ui: &Ui, idx: usize) -> Stateful<Div> {
                         .child(text(status, p.text).small_medium().flex_1())
                         .child(small(pages, p.muted)),
                 )
-                .when(moving, |d| {
-                    let c = if r.status == RunStatus::Done {
-                        p.pass
-                    } else {
-                        p.accent_text
-                    };
-                    d.child(bar(r.fraction(), c, 4., p))
-                }),
+                .when(moving, |d| d.child(bar(r.fraction(), p.accent_text, 4., p))),
         )
         .child(
             row()

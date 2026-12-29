@@ -34,11 +34,11 @@ pub fn issue_row(ix: usize, i: &Issue, active: bool, p: &Palette) -> Stateful<Di
         .child(icon("chevron-right", 16., p.muted))
 }
 
-/// The 440px list beside a detail pane.
+/// The 440px list beside a detail pane. It narrows in a small window.
 pub fn list_pane(tools: Div, list: impl IntoElement, p: &Palette) -> Div {
     col()
-        .flex_none()
         .w(px(440.))
+        .min_w(px(360.))
         .h_full()
         .border_r_1()
         .border_color(p.border)
@@ -213,10 +213,11 @@ fn detail(ui: &Ui, i: &Issue) -> AnyElement {
                 .gap(px(8.))
                 .child(
                     row()
+                        .flex_wrap()
                         .gap(px(12.))
                         .child(badge(i.status, p))
                         .child(
-                            rest()
+                            rest_wrapping()
                                 .h2()
                                 .text_color(p.text)
                                 .child(SelectableText::new("title", i.title.to_string())),

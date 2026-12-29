@@ -1,5 +1,6 @@
 //! Audits started from this window: what the engine reports, kept for the running screens.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,7 @@ use sitevet::{AuditEvent, AuditHandle, AuditReport, RunId, Status};
 use super::{Screen, Tab, ViewModel};
 use crate::model::format::{duration_label, origin_of, path_of, thousands, time};
 use crate::model::history;
+use crate::model::report::{Counts, page_counts, totals};
 use crate::model::settings::{AuditSettings, coverage, partial_label};
 
 #[derive(Clone, PartialEq)]
@@ -35,8 +37,8 @@ const QUIET_WARN_MS: u64 = 30_000;
 
 /// One line of a run's activity log.
 pub struct LogLine {
-    /// Milliseconds since the run started.
-    pub at_ms: u64,
+    /// "14:53:07"
+    pub at: String,
     pub level: LogLevel,
     pub text: String,
 }
@@ -54,12 +56,6 @@ pub struct Fetched {
     /// 0 when the request itself failed.
     pub status: u16,
     pub ms: u64,
-}
-
-/// `03:41` from milliseconds, for log times.
-pub fn clock(ms: u64) -> String {
-    let s = ms / 1000;
-    format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 /// Lines kept per run; older ones are dropped so a 10,000-page audit stays small.
@@ -86,8 +82,13 @@ pub struct LiveRun {
     pub failed_fetches: u32,
     /// Chrome render progress between the crawl and the checks: (done, total).
     pub rendered: Option<(u32, u32)>,
-    /// Newest last: (url, score).
-    pub completed: Vec<(String, u8)>,
+    pub render_ms: Option<u64>,
+    /// When the first check finished, in milliseconds since the start.
+    pub checks_from: Option<u64>,
+    /// Failures and warnings so far on the pages being checked.
+    open: HashMap<String, Counts>,
+    /// Newest last: (url, score, what was found).
+    pub completed: Vec<(String, u8, Counts)>,
     pub pages_total: Option<u32>,
     pub checks_done: u32,
     pub checks_total: u32,
@@ -139,12 +140,11 @@ impl LiveRun {
     }
 
     pub fn log(&mut self, level: LogLevel, text: impl Into<String>) {
-        let at_ms = self.started.map_or(0, |t| t.elapsed().as_millis() as u64);
         if self.log.len() >= LOG_CAP {
             self.log.drain(..LOG_CAP / 10);
         }
         self.log.push(LogLine {
-            at_ms,
+            at: time::clock_ago(0),
             level,
             text: text.into(),
         });
@@ -170,9 +170,23 @@ impl LiveRun {
                 LogLevel::Warn => "WARN ",
                 LogLevel::Fail => "FAIL ",
             };
-            out.push_str(&format!("{} {tag}{}\n", clock(l.at_ms), l.text));
+            out.push_str(&format!("{} {tag}{}\n", l.at, l.text));
         }
         out
+    }
+
+    /// Takes the counts from the finished report, which also has the findings that no progress
+    /// event carries, so this screen and the report agree.
+    fn settle(&mut self, report: &AuditReport) {
+        (self.pass, self.warn, self.fail) = totals(report);
+        self.checks_total = self.pass + self.warn + self.fail;
+        self.checks_done = self.checks_total;
+        for (url, score, found) in &mut self.completed {
+            if let Some(page) = report.pages.iter().find(|p| p.url == *url) {
+                *score = page.score;
+                *found = page_counts(page, None);
+            }
+        }
     }
 
     pub fn stage(&self) -> Stage {
@@ -261,6 +275,9 @@ impl ViewModel {
             checking: Vec::new(),
             failed_fetches: 0,
             rendered: None,
+            render_ms: None,
+            checks_from: None,
+            open: HashMap::new(),
             completed: Vec::new(),
             pages_total: None,
             checks_done: 0,
@@ -481,6 +498,7 @@ impl ViewModel {
                 pages,
                 ms,
             } => {
+                run.render_ms = Some(ms);
                 run.rendered = Some((rendered, pages));
                 run.log(
                     LogLevel::Info,
@@ -515,6 +533,13 @@ impl ViewModel {
                 ..
             } => {
                 run.checks_done = checks_done;
+                run.checks_from.get_or_insert(run.elapsed());
+                let found = run.open.entry(url.clone()).or_default();
+                match status {
+                    Status::Warn => found.warn += 1,
+                    Status::Fail => found.fail += 1,
+                    _ => {}
+                }
                 if run.checking.last() != Some(&url) {
                     run.checking.retain(|u| *u != url);
                     run.checking.push(url);
@@ -542,7 +567,8 @@ impl ViewModel {
                     ),
                 );
                 run.checking.retain(|u| *u != url);
-                run.completed.push((url, score));
+                let found = run.open.remove(&url).unwrap_or_default();
+                run.completed.push((url, score, found));
             }
             AuditEvent::AuditComplete { report, score, .. } => {
                 run.log(
@@ -605,6 +631,7 @@ impl ViewModel {
         cx: &mut Context<Self>,
     ) {
         let run = &mut self.runs[idx];
+        run.settle(&report);
         run.report = Some(Arc::new(report));
         run.status = match saved {
             Ok(_) => {
