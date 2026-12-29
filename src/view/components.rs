@@ -72,15 +72,18 @@ pub fn press(
         .role(role)
         .aria_label(name)
         .cursor_pointer()
-        .focus_visible(move |s| {
-            s.shadow(vec![BoxShadow {
-                color: ring,
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(2.),
-                inset: true,
-            }])
-        })
+        .focus_visible(move |s| focus_ring(s, ring))
+}
+
+/// A later `focus_visible` replaces the earlier one, so whoever adds to it starts from this.
+fn focus_ring(s: StyleRefinement, ring: Hsla) -> StyleRefinement {
+    s.shadow(vec![BoxShadow {
+        color: ring,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    }])
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -128,15 +131,7 @@ pub fn primary(
         .bg(p.accent_bg)
         .text_color(p.accent_on)
         .hover(|s| s.opacity(0.9))
-        .focus_visible(move |s| {
-            s.shadow(vec![BoxShadow {
-                color: ring,
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(2.),
-                inset: true,
-            }])
-        })
+        .focus_visible(move |s| focus_ring(s, ring))
 }
 
 pub fn secondary(
@@ -202,10 +197,11 @@ pub fn trash(
     group: SharedString,
     p: &Palette,
 ) -> Stateful<Div> {
+    let ring = p.accent_text;
     icon_button(id, name, "trash", 32., p)
         .opacity(0.)
         .group_hover(group, |s| s.opacity(1.))
-        .focus_visible(|s| s.opacity(1.))
+        .focus_visible(move |s| focus_ring(s, ring).opacity(1.))
 }
 
 /// 34x18 switch. The row it sits in is what gets pressed.
