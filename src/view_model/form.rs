@@ -548,7 +548,13 @@ impl ViewModel {
         } else {
             site_url(&self.form.start_url.read(cx).value())
                 .is_none()
-                .then_some("Enter a website address, like https://example.com.")
+                .then(|| {
+                    if self.form.start_url.read(cx).value().contains('@') {
+                        "Leave the user name and password out. Addresses are saved in reports."
+                    } else {
+                        "Enter a website address, like https://example.com."
+                    }
+                })
         };
         let problems = fields.len()
             + usize::from(address.is_some())

@@ -38,7 +38,10 @@ pub fn site_url(typed: &str) -> Option<String> {
     };
     let parsed = url::Url::parse(&url).ok()?;
     let host = parsed.host_str()?;
+    // The address is kept in history and in exported reports, so it must not hold a password.
     let ok = matches!(parsed.scheme(), "http" | "https")
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
         && (host == "localhost" || host.contains(['.', ':']));
     ok.then_some(url)
 }
@@ -184,7 +187,14 @@ mod tests {
             site_url("http://localhost:3000").as_deref(),
             Some("http://localhost:3000")
         );
-        for bad in ["", "example", "a b.com", "ftp://a.com", "https://"] {
+        for bad in [
+            "",
+            "example",
+            "a b.com",
+            "ftp://a.com",
+            "https://",
+            "https://me:pw@a.com",
+        ] {
             assert_eq!(site_url(bad), None, "{bad}");
         }
         assert_eq!(thousands(13156), "13,156");
