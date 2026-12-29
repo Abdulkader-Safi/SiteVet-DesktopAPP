@@ -57,17 +57,16 @@ The "Check external links" switch removes the `links/broken-external` rule from 
 
 ## Layout
 
+The app follows MVVM. The model knows nothing about the screen, the view model holds the state and every action, and the views only draw it.
+
 ```text
 src/
   main.rs        window setup
-  app.rs         state, the audit engine, site list and top bar
-  data.rs        history, settings and counts over the SDK (no UI code; has tests)
-  theme.rs       colour tokens, type scale and fonts from the Figma file
-  ui.rs          shared components: score chip, status badge, buttons, fields
-  editor.rs      the audit options editor shared by New audit and Settings
-  export.rs      the export menu, save dialog and result card
-  screens/       report, history, new audit, progress, settings
+  model/         reports, history, settings, exports and formatting (no UI code; has tests)
+  view_model/    one state object: navigation, forms, running audits, exports
+  view/          one file per screen, plus shared components and the theme
 assets/
+  report/        the HTML, CSS and JS of the exported report
   fonts/         Schibsted Grotesk, JetBrains Mono, Saira Stencil One (OFL)
   icons/         the design's SVG icons
   app/           the app icon (app-icon.svg and the files made from it)
