@@ -24,6 +24,8 @@ pub struct Palette {
     pub accent_bg: Hsla,
     pub accent_on: Hsla,
     pub accent_text: Hsla,
+    /// Behind picked options, the fix box and the open line of a menu.
+    pub accent_tint: Hsla,
     pub pass: Hsla,
     pub warn: Hsla,
     pub fail: Hsla,
@@ -46,6 +48,7 @@ impl Palette {
             accent_bg: rgb(0xc8f031).into(),
             accent_on: rgb(0x0b0b0c).into(),
             accent_text: rgb(0xc8f031).into(),
+            accent_tint: Hsla::from(rgb(0xc8f031)).opacity(0.12),
             pass: rgb(0x3ddc84).into(),
             warn: rgb(0xffb020).into(),
             fail: rgb(0xff6b63).into(),
@@ -68,6 +71,7 @@ impl Palette {
             accent_bg: rgb(0xc8f031).into(),
             accent_on: rgb(0x0b0b0c).into(),
             accent_text: rgb(0x3f6b00).into(),
+            accent_tint: Hsla::from(rgb(0xc8f031)).opacity(0.25),
             pass: rgb(0x16803f).into(),
             warn: rgb(0xa84b00).into(),
             fail: rgb(0xc2241c).into(),
@@ -90,50 +94,61 @@ impl Palette {
 pub struct Appearance {
     pub dark: bool,
     pub pal: Palette,
+    picked: bool,
 }
 
 impl Global for Appearance {}
 
-pub trait ActivePalette {
-    fn pal(&self) -> Palette;
-}
-
-impl ActivePalette for App {
-    fn pal(&self) -> Palette {
-        self.global::<Appearance>().pal
-    }
-}
-
 pub fn init(window_dark: bool, cx: &mut App) {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
         Cow::Borrowed(include_bytes!(
-            "../assets/fonts/SchibstedGrotesk-Regular.ttf"
+            "../../assets/fonts/SchibstedGrotesk-Regular.ttf"
         )),
         Cow::Borrowed(include_bytes!(
-            "../assets/fonts/SchibstedGrotesk-Medium.ttf"
+            "../../assets/fonts/SchibstedGrotesk-Medium.ttf"
         )),
         Cow::Borrowed(include_bytes!(
-            "../assets/fonts/SchibstedGrotesk-SemiBold.ttf"
+            "../../assets/fonts/SchibstedGrotesk-SemiBold.ttf"
         )),
-        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf")),
         Cow::Borrowed(include_bytes!(
-            "../assets/fonts/SairaStencilOne-Regular.ttf"
+            "../../assets/fonts/JetBrainsMono-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../assets/fonts/JetBrainsMono-Medium.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../assets/fonts/SairaStencilOne-Regular.ttf"
         )),
     ];
     cx.text_system()
         .add_fonts(fonts)
         .expect("bundled fonts load");
-    set_dark(window_dark, cx);
+    set_dark(window_dark, false, cx);
 }
 
-pub fn set_dark(dark: bool, cx: &mut App) {
+pub fn is_dark(a: WindowAppearance) -> bool {
+    matches!(a, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+/// The system changed. Does nothing once the theme was picked by hand.
+pub fn follow_system(a: WindowAppearance, cx: &mut App) {
+    if !cx.global::<Appearance>().picked {
+        set_dark(is_dark(a), false, cx);
+    }
+}
+
+pub fn toggle(cx: &mut App) {
+    set_dark(!cx.global::<Appearance>().dark, true, cx);
+    cx.refresh_windows();
+}
+
+fn set_dark(dark: bool, picked: bool, cx: &mut App) {
     let pal = if dark {
         Palette::dark()
     } else {
         Palette::light()
     };
-    cx.set_global(Appearance { dark, pal });
+    cx.set_global(Appearance { dark, pal, picked });
     Theme::change(
         if dark {
             ThemeMode::Dark
@@ -177,12 +192,19 @@ pub fn set_dark(dark: bool, cx: &mut App) {
     });
 }
 
-/// Text styles from the Figma type scale. Letter spacing (Mono label, Score) is left out:
-/// GPUI has no tracking setting.
+/// Text styles from the Figma type scale. Letter spacing is left out: GPUI has no tracking
+/// setting.
 pub trait TextStyles: Styled + Sized {
-    fn mono_micro(self) -> Self {
-        self.font_family(MONO)
-            .text_size(px(10.))
+    fn display(self) -> Self {
+        self.font_family(SANS)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(28.))
+            .line_height(px(34.))
+    }
+    fn label_text(self) -> Self {
+        self.font_family(SANS)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(11.))
             .line_height(px(14.))
     }
     fn mono_small(self) -> Self {
@@ -201,11 +223,11 @@ pub trait TextStyles: Styled + Sized {
             .text_size(px(13.))
             .line_height(px(20.))
     }
-    fn score_text(self) -> Self {
+    fn score_xl(self) -> Self {
         self.font_family(MONO)
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(28.))
-            .line_height(px(32.))
+            .text_size(px(64.))
+            .line_height(px(64.))
     }
     fn small(self) -> Self {
         self.font_family(SANS)
